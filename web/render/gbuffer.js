@@ -42,7 +42,7 @@ uniform vec3 uWindowGlow;
  * @param {THREE.Material} mat
  * @param {number} category  one of CATEGORY
  * @param {object} [o]
- * @param {'none'|'bid'|'instance'} [o.id]  where the per-object id comes from
+ * @param {'none'|'bid'|'instance'|'batch'} [o.id]  where the per-object id comes from
  * @param {number} [o.idOffset]     added to instance ids (keeps chunks distinct)
  * @param {number} [o.constantId]   id for whole-material objects (characters, autos)
  * @param {'standard'|'glass'|null} [o.windows]  facade window glow
@@ -67,6 +67,7 @@ export function patchMaterial(mat, category, o = {}) {
     let vdecl = 'varying float vObjId;\n';
     if (id === 'bid') { vdecl += 'attribute float _bid;\n'; idExpr = 'floor(_bid + 0.5)'; }
     if (id === 'instance') idExpr = `float(gl_InstanceID) + ${(o.idOffset || 0).toFixed(1)}`;
+    if (id === 'batch') idExpr = `float(getIndirectIndex(gl_DrawID)) + ${((o.idOffset || 0) + 1).toFixed(1)}`;
     sh.vertexShader = vdecl + sh.vertexShader.replace(/void main\(\)\s*\{/, (m) => `${m}\n\tvObjId = ${idExpr};`);
 
     // ---- fragment
