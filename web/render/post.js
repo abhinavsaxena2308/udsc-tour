@@ -12,7 +12,7 @@ import * as THREE from 'three';
 import {
   EffectComposer, Pass, RenderPass, EffectPass, BloomEffect, ToneMappingEffect, ToneMappingMode,
   LUT3DEffect, LookupTexture, SMAAEffect, SMAAPreset, FXAAEffect, GodRaysEffect, KernelSize,
-  DepthOfFieldEffect,
+  DepthOfFieldEffect, Effect, BlendFunction,
 } from 'postprocessing';
 import { CATEGORY } from './gbuffer.js';
 
@@ -53,7 +53,9 @@ void main() {
 	vec4 col = texelFetch(tColor, pc, 0);
 	vec4 iC = texelFetch(tInfo, pc, 0);
 	float catC = iC.z;
-	if (!inks(catC)) { gl_FragColor = col; return; }
+	// alpha carries the bloom selection to the bloom pass: only buildings (lit windows,
+	// glass) and actors (headlights) may bloom, never the sky or the ground
+	if (!inks(catC)) { gl_FragColor = vec4(col.rgb, 0.0); return; }
 	float dC = linDepthAt(pc);
 
 	// thickness is defined in pixels at 1080p and rounded to whole texels
@@ -87,7 +89,7 @@ void main() {
 	float e = max(eId * uEdgeWeights.x, max(eDepth * uEdgeWeights.y, eN * uEdgeWeights.z));
 	float fade = 1.0 - smoothstep(uOutlineFade.x, uOutlineFade.y, dC);
 	col.rgb = mix(col.rgb, uOutlineColor, e * fade * uOutlineStrength);
-	gl_FragColor = col;
+	gl_FragColor = vec4(col.rgb, 1.0);
 }`;
 
 const FS_VERT = /* glsl */`
@@ -270,7 +272,14 @@ export async function createPost({ renderer, scene, camera, sunDir, tier, lutUrl
       mipmapBlur: true, levels: 5, resolutionScale: 0.5,
       luminanceThreshold: 6.0, luminanceSmoothing: 0.5, intensity: 0.8, radius: 0.7,
     });
-    composer.addPass(passes.grade = new EffectPass(camera, bloom, toneMapping, lutEffect));
+    // selective bloom without re-rendering the scene: the luminance pass is masked by the
+    // input alpha, which the outline pass sets to 1 only on building / actor pixels
+    const lm = bloom.luminanceMaterial;
+    lm.fragmentShader = lm.fragmentShader.replace('float mask=1.0;', 'float mask=texel.a;').replace('mask=smoothstep(', 'mask*=smoothstep(');
+    lm.needsUpdate = true;
+    // the bloom mask lives in alpha up to here; make the frame opaque again after grading
+    const opaque = new Effect('OpaqueAlpha', 'void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) { outputColor = vec4(inputColor.rgb, 1.0); }', { blendFunction: BlendFunction.SET });
+    composer.addPass(passes.grade = new EffectPass(camera, bloom, toneMapping, lutEffect, opaque));
     passes.bloom = bloom;
     const aa = tier === 'high' ? new SMAAEffect({ preset: SMAAPreset.HIGH }) : new FXAAEffect();
     composer.addPass(passes.aa = new EffectPass(camera, aa));
