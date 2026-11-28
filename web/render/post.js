@@ -236,6 +236,8 @@ export async function createPost({ renderer, scene, camera, sunDir, tier, lutUrl
   lut.type = THREE.FloatType;
   // hardware trilinear filtering: tetrahedral interpolation cost ~0.3 ms for no visible gain on these smooth grades
   const lutEffect = new LUT3DEffect(lut, { tetrahedralInterpolation: false });
+  // a grade, not a replacement for lighting: at full strength it flattens the sky scattering
+  lutEffect.blendMode.opacity.value = 0.7;
   const toneMapping = new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC });
 
   let gbuffer = null, godRays = null, dof = null, sunMesh = null, godRaysOn = true;
@@ -344,6 +346,7 @@ export async function createPost({ renderer, scene, camera, sunDir, tier, lutUrl
       dof.cocMaterial.worldFocusRange = range;
     },
     setGodRays(on) { godRaysOn = on; },
+    setLutIntensity(v) { lutEffect.blendMode.opacity.value = v; },
     setBloomThreshold(v) { if (passes.bloom) passes.bloom.luminanceMaterial.threshold = v; },
   };
 }
