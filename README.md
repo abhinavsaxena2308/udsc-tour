@@ -45,6 +45,8 @@ python tools/luts.py                      # colour-grading LUTs
 - Map data © OpenStreetMap contributors, available under the
   [ODbL](https://www.openstreetmap.org/copyright).
 - Tree positions derived from the Meta / WRI Global Canopy Height map (1 m), CC BY 4.0.
+- Tree and bush models from Kenney's [Nature Kit](https://kenney.nl/assets/nature-kit), CC0.
+  To rebuild `web/assets/trees.glb`, extract the kit to `data/kenney_src/extracted/` and run `npm run trees`.
 - Character animation from the three.js examples (`Soldier.glb`, Mixamo); character model
   from the three.js examples (`readyplayer.me.glb`, Ready Player Me). Check their licences
   before any commercial use.
