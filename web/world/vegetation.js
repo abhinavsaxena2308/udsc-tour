@@ -4,7 +4,12 @@
 // trees.glb (tools/trees_pack.mjs) holds one unit-height mesh per model with COLOR_0:
 // rgb = base colour, a = 1 on foliage / 0 on bark. Only foliage takes the per-tree tint.
 import * as THREE from 'three';
-import { patchMaterial, CATEGORY } from '../render/gbuffer.js';
+import { patchMaterial, CATEGORY, shared as gbShared } from '../render/gbuffer.js';
+import { renderAtlas, createBillboards, LOD_GLSL } from './billboards.js';
+
+// trees beyond LOD_FAR become billboards (cross-faded over LOD_BAND); bushes simply stop
+// drawing beyond BUSH_FAR
+export const LOD_FAR = 160, LOD_BAND = 20, BUSH_FAR = 120;
 
 // scene.json stores tree scale relative to the old Blender prototypes; these are their
 // heights at scale 1 (TOP in tools/convert.py), so height in metres = scale * TOP[kind]
@@ -41,24 +46,50 @@ export function pickTree(t) {
  * @param {number[][]} p.trees   scene.json trees  [x, y(north), scale, kind]
  * @param {number[][]} p.bushes  scene.json bushes [x, y(north), scale]
  * @param {boolean} p.gbuffer    patch the material for the post-processing G-buffer
+ * @param {THREE.WebGLRenderer} p.renderer   renders the billboard atlas once
  */
-export function buildVegetation({ gltf, trees, bushes, gbuffer }) {
+export function buildVegetation({ gltf, trees, bushes, gbuffer, renderer }) {
   const geoms = {};
   gltf.scene.traverse((o) => { if (o.isMesh) geoms[o.name] = o.geometry; });
 
+  // one set of uniforms for every vegetation shader: a single update per frame drives the
+  // wind and the LOD fade for all ~10k trees, near and far
+  const uniforms = {
+    uTime: { value: 0 }, uWind: { value: 0.018 },
+    uLodFar: { value: LOD_FAR }, uLodBand: { value: LOD_BAND },
+    uSunColor: { value: new THREE.Color() }, uHemiSky: { value: new THREE.Color() },
+    uBark: { value: new THREE.Color(0.38, 0.26, 0.17).convertSRGBToLinear() },
+    uHazeColor: gbShared.uAerialColor, uHazeDensity: gbShared.uAerialDensity,
+  };
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0 });
-  // tint only foliage: the batch colour is mixed in by COLOR_0.a (1 = leaves, 0 = bark)
   material.onBeforeCompile = (sh) => {
-    sh.vertexShader = sh.vertexShader.replace('#include <color_vertex>', `
+    for (const k of ['uTime', 'uWind', 'uLodFar', 'uLodBand']) sh.uniforms[k] = uniforms[k];
+    sh.vertexShader = 'uniform float uTime, uWind, uLodFar, uLodBand;\nvarying float vLodFade;\n' + sh.vertexShader
+      // tint only foliage: the batch colour is mixed in by COLOR_0.a (1 = leaves, 0 = bark)
+      .replace('#include <color_vertex>', `
 	vColor = vec4( 1.0 );
 	#ifdef USE_COLOR_ALPHA
 		vColor.rgb = color.rgb;
 		#ifdef USE_BATCHING_COLOR
 			vColor.rgb *= mix( vec3( 1.0 ), getBatchingColor( getIndirectIndex( gl_DrawID ) ).rgb, color.a );
 		#endif
+	#endif`)
+      // wind: foliage sways, more toward the top (the models are unit height)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+	vLodFade = 1.0;
+	#ifdef USE_BATCHING
+		vec3 vegOrigin = batchingMatrix[3].xyz;
+		float sway = ( sin( uTime * 1.3 + vegOrigin.x * 0.11 + vegOrigin.z * 0.13 ) + 0.4 * sin( uTime * 2.7 + vegOrigin.x * 0.3 ) ) * uWind;
+		#ifdef USE_COLOR_ALPHA
+			transformed.xz += vec2( sway, sway * 0.6 ) * transformed.y * transformed.y * color.a;
+		#endif
+		// 1 near -> 0 far, matching the billboards' fade
+		vLodFade = 1.0 - clamp( ( distance( ( modelMatrix * vec4( vegOrigin, 1.0 ) ).xyz, cameraPosition ) - ( uLodFar - uLodBand ) ) / uLodBand, 0.0, 1.0 );
 	#endif`);
+    sh.fragmentShader = 'varying float vLodFade;\n' + LOD_GLSL + sh.fragmentShader.replace(/void main\(\)\s*\{/, (m) => `${m}
+	if ( vegDither( gl_FragCoord.xy ) > vLodFade ) discard;`);
   };
-  material.customProgramCacheKey = () => 'veg-foliage-tint';
+  material.customProgramCacheKey = () => 'veg-tint-wind-lod';
   if (gbuffer) patchMaterial(material, CATEGORY.veg, { id: 'batch' });
 
   const names = Object.keys(geoms);
@@ -75,14 +106,21 @@ export function buildVegetation({ gltf, trees, bushes, gbuffer }) {
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
   const p = new THREE.Vector3(), sc = new THREE.Vector3(), col = new THREE.Color();
   const counts = {};
+  const rows = names.filter((n) => n.startsWith('tree_'));            // billboard atlas rows
+  const items = [];                                                    // billboard instances
+  const ids = [], px = [], pz = [], far = [];                         // per 3D instance, for LOD
   const place = (name, x, y, height, widen, hue, sat, light) => {
     const id = mesh.addInstance(gid[name]);
-    q.setFromAxisAngle(up, hash(x, y, 7) * Math.PI * 2);
+    const yaw = hash(x, y, 7) * Math.PI * 2;
+    q.setFromAxisAngle(up, yaw);
     p.set(x, 0, -y);
     sc.set(height * widen, height, height * widen);
     mesh.setMatrixAt(id, m4.compose(p, q, sc));
     mesh.setColorAt(id, col.setHSL(hue, sat, light));
     counts[name] = (counts[name] || 0) + 1;
+    const isTree = name.startsWith('tree_');
+    ids.push(id); px.push(x); pz.push(-y); far.push(isTree ? LOD_FAR + 2 : BUSH_FAR);
+    if (isTree) items.push({ x, z: -y, height, widen, yaw, row: rows.indexOf(name), color: col.clone() });
   };
 
   for (const t of trees) {
@@ -97,5 +135,41 @@ export function buildVegetation({ gltf, trees, bushes, gbuffer }) {
     // the old bush prototype stood ~0.9 m tall at scale 1
     place(pick(BUSHES, h), b[0], b[1], 0.9 * b[2], 1.0, 0.26 + 0.06 * h, 0.5, 0.25);
   }
-  return { mesh, counts };
+  const atlas = renderAtlas(renderer, geoms, rows);
+  const billboards = createBillboards({ atlas, items, uniforms });
+  if (gbuffer) patchMaterial(billboards.material, CATEGORY.veg, { id: 'instance', idOffset: 20000 });
+
+  // CPU side of the LOD: stop drawing 3D instances beyond their distance (the GPU still
+  // fades them out first). Re-evaluated only after the camera moves a few metres.
+  const shown = new Uint8Array(ids.length).fill(1);
+  let lx = Infinity, lz = Infinity, ly = Infinity, visible3D = ids.length;
+  function updateLod(cam) {
+    if (Math.hypot(cam.x - lx, cam.z - lz, cam.y - ly) < 4) return;
+    lx = cam.x; lz = cam.z; ly = cam.y;
+    const cy2 = cam.y * cam.y;
+    visible3D = 0;
+    for (let i = 0; i < ids.length; i++) {
+      const dx = px[i] - cam.x, dz = pz[i] - cam.z;
+      const on = dx * dx + dz * dz + cy2 < far[i] * far[i] ? 1 : 0;
+      if (on !== shown[i]) { mesh.setVisibleAt(ids[i], !!on); shown[i] = on; }
+      visible3D += on;
+    }
+  }
+
+  /** Per frame: wind clock, LOD, and the live light colours for the billboards. */
+  function update(dt, camPos, sun, hemi) {
+    uniforms.uTime.value += dt;
+    updateLod(camPos);
+    uniforms.uSunColor.value.copy(sun.color).multiplyScalar(sun.intensity);
+    uniforms.uHemiSky.value.copy(hemi.color).lerp(hemi.groundColor, 0.35).multiplyScalar(hemi.intensity);
+  }
+
+  /** Move the tree LOD distance (quality tiers; Infinity = always 3D). */
+  function setLodDistance(d) {
+    uniforms.uLodFar.value = d;
+    for (let i = 0; i < far.length; i++) if (far[i] !== BUSH_FAR) far[i] = d + 2;
+    lx = Infinity;   // force a re-evaluation
+  }
+
+  return { mesh, billboards, counts, update, uniforms, atlas, setLodDistance, get visible3D() { return visible3D; } };
 }
