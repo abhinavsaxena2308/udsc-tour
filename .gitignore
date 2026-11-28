@@ -25,3 +25,6 @@ Thumbs.db
 .vscode/
 .idea/
 *.log
+
+# downloaded asset packs (CC0 Kenney Nature Kit lives here; see tools/trees_pack.mjs)
+data/kenney_src/
