@@ -12,6 +12,8 @@ import { buildVegetation } from './world/vegetation.js';
 import { createAudio } from './audio/controller.js';
 import { flattenMaterials, softenNormals, createSkyEnvironment } from './render/materials.js';
 import { createLabels } from './ui/labels.js';
+import { createTraffic } from './world/traffic.js';
+import { stepVehicle, keyboardInput } from './world/vehicle.js';
 
 // World axes: x = east, y = up, z = south (scene.json "y" north -> z = -y)
 const GROUND = 0.28;
@@ -28,6 +30,8 @@ const QS = new URLSearchParams(location.search);
 const REDUCED_MOTION = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const TIER = ['low', 'mid', 'high'].includes(QS.get('q')) ? QS.get('q') : 'high';
 const POST = QS.get('post') !== '0';
+// ?life=0 turns off ambient life (moving traffic, parked cars) for A/B captures
+const LIFE = QS.get('life') !== '0';
 
 // with post-processing on, SMAA/FXAA replace the context's MSAA (the G-buffer is not multisampled)
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: !POST, powerPreference: 'high-performance' });
@@ -270,33 +274,6 @@ function animate(speed, dt) {
   mixer.update(dt);
 }
 
-// ---------------------------------------------------------------- auto-rickshaw
-const headlights = [];   // auto headlight materials, brightened at dusk
-function makeAuto() {
-  const g = new THREE.Group();
-  const shell = box(1.3, 0.55, 2.3, 0x1f8a3b, 0, 0.62, 0);     // green body (painted metal)
-  shell.material.name = 'auto_body'; shell.material.metalness = 0.25; shell.material.roughness = 0.45;
-  g.add(shell);
-  g.add(box(1.25, 0.08, 2.2, 0x111111, 0, 0.92, 0));
-  g.add(box(1.3, 0.1, 2.1, 0xf2c21a, 0, 1.78, -0.1));          // yellow roof
-  g.add(box(1.25, 0.8, 0.08, 0xf2c21a, 0, 1.36, -1.1));        // back panel
-  for (const sx of [-0.6, 0.6]) g.add(box(0.06, 0.8, 0.06, 0x222222, sx, 1.34, 0.75));
-  g.add(box(0.7, 0.5, 0.5, 0x1f8a3b, 0, 0.7, 1.3));            // nose
-  const lamp = box(0.5, 0.25, 0.05, 0xfff3b0, 0, 0.9, 1.56);   // headlight: glows (and blooms) at dusk
-  lamp.material.name = 'auto_headlight'; lamp.material.emissive.set(0xfff3b0);
-  headlights.push(lamp.material);
-  g.add(lamp);
-  g.add(box(1.0, 0.3, 0.5, 0x3a3a3a, 0, 1.0, -0.6));           // seat
-  const wheelGeo = new THREE.CylinderGeometry(0.28, 0.28, 0.16, 14);
-  wheelGeo.rotateZ(Math.PI / 2);
-  const wm = new THREE.MeshStandardMaterial({ color: 0x151515, roughness: 0.9 });
-  const wheels = [[0, 0.28, 1.35], [-0.62, 0.28, -0.8], [0.62, 0.28, -0.8]].map((p) => {
-    const w = new THREE.Mesh(wheelGeo, wm); w.position.set(...p); w.castShadow = true; g.add(w); return w;
-  });
-  g.userData.wheels = wheels;
-  return g;
-}
-
 // ---------------------------------------------------------------- places + labels
 // floating labels: one SDF atlas, one draw call, occlusion + collision (web/ui/labels.js)
 const MAJOR_KINDS = new Set(['building', 'college', 'park', 'university', 'pitch', 'school', 'hospital', 'place_of_worship']);
@@ -356,38 +333,26 @@ let mode = 'foot', riding = null, started = false, clock = 0;
   [player.x, player.z] = freeSpot(p[0], -p[1], 1.2);
 }
 
-const autos = [];
-function spawnAuto(x, z, heading) {
-  const [fx, fz] = freeSpot(x, z, 1.9);
-  const a = { mesh: makeAuto(), x: fx, z: fz, heading, speed: 0 };
-  const autoId = 2 + autos.length;
-  if (POST) a.mesh.traverse((o) => { if (o.isMesh) patchMaterial(o.material, CATEGORY.actor, { constantId: autoId }); });
-  a.mesh.position.set(fx, GROUND, fz); a.mesh.rotation.y = heading;
-  scene.add(a.mesh); autos.push(a);
-}
-spawnAuto(player.x + 5, player.z + 3, 0.6);
-{
-  const r2 = rng(5);
-  const drivable = S.roads.filter((r) => ['residential', 'tertiary', 'secondary', 'service'].includes(r.kind) && r.pts.length > 2);
-  for (let i = 0; i < 14 && drivable.length; i++) {
-    const r = drivable[Math.floor(r2() * drivable.length)];
-    const k = Math.floor(r2() * (r.pts.length - 1));
-    const a = r.pts[k], b = r.pts[k + 1];
-    spawnAuto(a[0], -a[1], Math.atan2(b[0] - a[0], -(b[1] - a[1])));
-  }
-}
+// ---------------------------------------------------------------- traffic (web/world/traffic.js)
+// every vehicle, moving or parked, is one BatchedMesh; with ?life=0 only 15 parked autos
+// remain, like the build before ambient life
+const traffic = createTraffic({
+  scene: S, world: scene, blocked, ground: GROUND, gbuffer: POST, rand: rng(5),
+  counts: LIFE ? { moving: 80, parkedCars: 46, parkedAutos: 8 } : { moving: 0, parkedCars: 0, parkedAutos: 15 },
+});
+const autos = traffic.vehicles;
 
 function teleport(x, z) {
   if (mode === 'drive') exitAuto();
   [player.x, player.z] = freeSpot(x, z, 1.2);
   player.y = 0; player.vy = 0;
 }
-function nearestAuto() {
-  let best = null, bd = 4.2;
-  for (const a of autos) { const d = Math.hypot(a.x - player.x, a.z - player.z); if (d < bd) { bd = d; best = a; } }
-  return best;
+function nearestAuto() { return traffic.nearestEnterable(player.x, player.z, 4.2); }
+function enterAuto(a) {
+  traffic.take(a);
+  a.maxSpeed = 15;   // the player's auto keeps its old top speed
+  mode = 'drive'; riding = a; person.visible = false; $('speed').style.display = 'block'; audio.enterAuto(a.anchor);
 }
-function enterAuto(a) { mode = 'drive'; riding = a; person.visible = false; $('speed').style.display = 'block'; audio.enterAuto(a.mesh); }
 function exitAuto() {
   const a = riding;
   const side = [Math.cos(a.heading), -Math.sin(a.heading)];
@@ -397,6 +362,8 @@ function exitAuto() {
   player.heading = a.heading; a.speed = 0;
   mode = 'foot'; riding = null; person.visible = true; $('speed').style.display = 'none';
   audio.exitAuto();
+  a.maxSpeed = 12;
+  traffic.release(a);   // rejoins traffic if it was left on a road
 }
 
 // ---------------------------------------------------------------- input
@@ -512,20 +479,10 @@ function updateFoot(dt) {
 
 function updateDrive(dt) {
   const a = riding;
-  const acc = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
-  const st = (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) - (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0);
-  if (acc) a.speed += acc * (acc * a.speed < 0 ? 16 : 7) * dt;
-  else a.speed -= Math.sign(a.speed) * Math.min(Math.abs(a.speed), 3.5 * dt);
-  if (keys.has('Space')) a.speed -= Math.sign(a.speed) * Math.min(Math.abs(a.speed), 22 * dt);
-  a.speed = Math.max(-5, Math.min(15, a.speed));
-  a.heading += st * 1.7 * dt * Math.max(-1, Math.min(1, a.speed / 4));
-  const nx = a.x + Math.sin(a.heading) * a.speed * dt, nz = a.z + Math.cos(a.heading) * a.speed * dt;
-  const fx = nx + Math.sin(a.heading) * 0.9 * Math.sign(a.speed || 1), fz = nz + Math.cos(a.heading) * 0.9 * Math.sign(a.speed || 1);
-  if (blocked(fx, fz, 0.8) || blocked(nx, nz, 0.8)) a.speed *= -0.25;
-  else { a.x = nx; a.z = nz; }
-  a.mesh.position.set(a.x, GROUND, a.z);
-  a.mesh.rotation.y = a.heading;
-  for (const w of a.mesh.userData.wheels) w.rotation.x += a.speed * dt / 0.28;
+  // same physics as the traffic AI (web/world/vehicle.js); only the input source differs
+  stepVehicle(a, keyboardInput(keys), dt, blocked);
+  a.spin += a.speed * dt / 0.3;
+  traffic.sync(a);
   player.x = a.x; player.z = a.z; player.heading = a.heading;
   if (clock - cam.lastMouse > 1.5 && Math.abs(a.speed) > 0.5) cam.yaw = lerpAngle(cam.yaw, a.heading + Math.PI, Math.min(1, dt * 2.5));
   $('kmh').textContent = Math.round(Math.abs(a.speed) * 3.6);
@@ -574,6 +531,7 @@ function updateHud(dt) {
   if (document.activeElement !== todRange && Math.abs(+todRange.value - tod.t) > 1e-3) syncTod();
 }
 
+const camFwd = new THREE.Vector3();
 let last = performance.now();
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
@@ -583,6 +541,8 @@ function frame(now) {
   if (person.visible) animate(started && mode === 'foot' ? player.speed : 0, dt);
   updateCamera();
   veg.update(dt, camera.position, sun, hemi);
+  camera.getWorldDirection(camFwd);
+  traffic.update(dt, { x: player.x, z: player.z, onFoot: mode === 'foot', view: { x: camFwd.x, z: camFwd.z } });
   updateHud(dt);
   if (started) audio.update(dt, {
     x: player.x, z: player.z, mode, speed: player.speed, grounded: player.y === 0,
@@ -624,7 +584,6 @@ syncTod();
 // soft sky lighting for the PBR materials, rebuilt when the time of day changes
 function onSkyChange() {
   skyEnv?.invalidate();
-  for (const m of headlights) m.emissiveIntensity = 0.2 + 5 * gbShared.uNight.value;
   // the UI palette follows the time of day (see :root[data-tod] in index.html)
   document.documentElement.dataset.tod = tod ? tod.label.toLowerCase() : 'dopahar';
 }
@@ -684,5 +643,5 @@ function capture(view) {
   person.visible = mode === 'foot';
   return url;
 }
-window.__tour = { labels, startup: startupTimes, audio, veg, body, player, cam, autos, places, teleport, blocked, keys, renderer, scene, camera, capture, post, tod, shared: gbShared, tier: POST ? TIER : 'off', get mode() { return mode; } };
+window.__tour = { traffic, life: LIFE, labels, startup: startupTimes, audio, veg, body, player, cam, autos, places, teleport, blocked, keys, renderer, scene, camera, capture, post, tod, shared: gbShared, tier: POST ? TIER : 'off', get mode() { return mode; } };
 requestAnimationFrame(frame);
