@@ -23,6 +23,8 @@ const canvas = $('view');
 // ?q=low|mid|high picks the post-processing tier (Phase 4 will detect it from the device);
 // ?post=0 renders straight to the screen like before, for comparisons and as a fallback.
 const QS = new URLSearchParams(location.search);
+// respect prefers-reduced-motion: no camera auto-rotate on the start screen
+const REDUCED_MOTION = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const TIER = ['low', 'mid', 'high'].includes(QS.get('q')) ? QS.get('q') : 'high';
 const POST = QS.get('post') !== '0';
 
@@ -425,6 +427,12 @@ function exitAuto() {
 // ---------------------------------------------------------------- input
 addEventListener('keydown', (e) => {
   if (e.repeat) return;
+  if (placesEl.style.display === 'flex') {
+    // the places panel owns the keyboard while open: typing filters, arrows move, Esc closes
+    if (e.code === 'Escape') togglePlaces(false);
+    else if (e.code === 'ArrowDown' || e.code === 'ArrowUp') { movePlaceFocus(e.code === 'ArrowDown' ? 1 : -1); e.preventDefault(); }
+    return;
+  }
   keys.add(e.code);
   if (!started) return;
   if (e.code === 'KeyF') { if (mode === 'drive') exitAuto(); else { const a = nearestAuto(); if (a) enterAuto(a); } }
@@ -450,10 +458,27 @@ addEventListener('mousemove', (e) => {
 addEventListener('wheel', (e) => { cam.dist = Math.max(3, Math.min(60, cam.dist * (e.deltaY > 0 ? 1.12 : 0.89))); }, { passive: true });
 
 const placesEl = $('places');
+const filterEl = $('placeFilter');
+function filterPlaces() {
+  const q = filterEl.value.trim().toLowerCase();
+  let shown = 0;
+  for (const b of $('list').children) { b.hidden = !!q && !b.textContent.toLowerCase().includes(q); if (!b.hidden) shown++; }
+  $('noPlaces').style.display = shown ? 'none' : 'block';
+}
+function movePlaceFocus(dir) {
+  const items = [filterEl, ...$('list').querySelectorAll('button:not([hidden])')];
+  const i = items.indexOf(document.activeElement);
+  items[(i + dir + items.length) % items.length].focus();
+}
 function togglePlaces(force) {
   const show = force ?? placesEl.style.display !== 'flex';
   placesEl.style.display = show ? 'flex' : 'none';
-  if (show) document.exitPointerLock?.();
+  if (show) {
+    document.exitPointerLock?.();
+    filterEl.value = '';
+    filterPlaces();
+    filterEl.focus();
+  }
   audio.playUI(show ? 'open' : 'close');
 }
 {
@@ -462,11 +487,15 @@ function togglePlaces(force) {
   for (const p of sorted) {
     const b = document.createElement('button');
     b.textContent = p.name;
+    b.setAttribute('role', 'listitem');
     b.onclick = () => { teleport(p.x, p.z); togglePlaces(false); audio.playUI('teleport'); };
     b.onmouseenter = () => audio.playUI('hover', 0.4);
     list.appendChild(b);
   }
   $('closePlaces').onclick = () => togglePlaces(false);
+  filterEl.addEventListener('input', filterPlaces);
+  // Enter in the filter jumps to the first match
+  filterEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') list.querySelector('button:not([hidden])')?.click(); });
 }
 
 // ---------------------------------------------------------------- update
@@ -575,7 +604,7 @@ function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now; clock += dt;
   if (started && placesEl.style.display !== 'flex') (mode === 'foot' ? updateFoot : updateDrive)(dt);
-  else if (!started) { cam.yaw += dt * 0.12; person.position.set(player.x, GROUND, player.z); }
+  else if (!started) { if (!REDUCED_MOTION) cam.yaw += dt * 0.12; person.position.set(player.x, GROUND, player.z); }
   if (person.visible) animate(started && mode === 'foot' ? player.speed : 0, dt);
   updateCamera();
   veg.update(dt, camera.position, sun, hemi);
@@ -620,6 +649,8 @@ syncTod();
 function onSkyChange() {
   skyEnv?.invalidate();
   for (const m of headlights) m.emissiveIntensity = 0.2 + 5 * gbShared.uNight.value;
+  // the UI palette follows the time of day (see :root[data-tod] in index.html)
+  document.documentElement.dataset.tod = tod ? tod.label.toLowerCase() : 'dopahar';
 }
 skyEnv = createSkyEnvironment(renderer, scene, sky);
 onSkyChange();
