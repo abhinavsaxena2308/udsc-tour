@@ -1,0 +1,50 @@
+# DU South Campus — Virtual Tour
+
+A browser-based third-person tour of University of Delhi, South Campus, built from real
+OpenStreetMap data and rendered with three.js.
+
+Walk or drive an auto-rickshaw around the campus, jump to named places, and switch between
+morning, noon and evening lighting.
+
+## Run
+
+```bash
+npm install
+npm run dev          # Vite dev server
+npm run build        # production build -> dist/
+npm run preview      # serve dist/
+npm run serve        # no-build server: node server.js -> http://localhost:5180
+```
+
+Controls: `W A S D` move, `Shift` run, `Space` jump, mouse to look, `F` enter/exit auto,
+`T` places menu, `L` time of day.
+
+URL options: `?q=low|mid|high` post-processing tier, `?post=0` disable post-processing.
+
+## Rebuild the map
+
+```bash
+python tools/convert.py                   # data/osm_raw.json -> web/assets/scene.json
+python tools/trees.py                     # canopy data -> data/trees.json (needs rasterio)
+python tools/convert.py                   # again, to place the real trees
+blender -b -P tools/build_map.py          # -> web/assets/campus.glb, veg.glb (Draco)
+npm run compress                          # textures -> KTX2, character assets
+python tools/luts.py                      # colour-grading LUTs
+```
+
+## Layout
+
+- `web/` — the tour (`main.js`, `render/` post-processing, G-buffer, time of day)
+- `tools/` — data pipeline (OSM conversion, tree detection, Blender build, compression, LUTs)
+- `data/` — source data
+- `model/` — Blender scene and a preview render
+- `docs/` — per-phase reports with before/after captures
+
+## Data and asset credits
+
+- Map data © OpenStreetMap contributors, available under the
+  [ODbL](https://www.openstreetmap.org/copyright).
+- Tree positions derived from the Meta / WRI Global Canopy Height map (1 m), CC BY 4.0.
+- Character animation from the three.js examples (`Soldier.glb`, Mixamo); character model
+  from the three.js examples (`readyplayer.me.glb`, Ready Player Me). Check their licences
+  before any commercial use.
