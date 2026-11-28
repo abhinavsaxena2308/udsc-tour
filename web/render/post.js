@@ -19,10 +19,10 @@ import { CATEGORY } from './gbuffer.js';
 const OUTLINE_FRAG = /* glsl */`
 #include <packing>
 precision highp float;
+precision highp sampler2D;
 uniform sampler2D tColor;
 uniform sampler2D tInfo;
 uniform sampler2D tDepth;
-uniform vec2 uTexel;
 uniform vec2 uResolution;
 uniform float cameraNear;
 uniform float cameraFar;
@@ -33,56 +33,58 @@ uniform float uOutlineScale;
 uniform float uSmoothMargin;
 uniform vec3 uDepthRange;     // relative 2nd-derivative depth threshold near / mid / far
 uniform vec2 uNormalRange;    // 1 - dot(n0, n1) smoothstep range
+uniform vec3 uEdgeWeights;    // id, depth, normal (the id term separates coplanar buildings)
 uniform float uOutlineStrength;
 varying vec2 vUv;
 
-float linDepth(vec2 uv) { return -perspectiveDepthToViewZ(texture2D(tDepth, uv).r, cameraNear, cameraFar); }
-vec3 decodeN(vec2 xy) { return vec3(xy, sqrt(max(0.0, 1.0 - dot(xy, xy)))); }
-bool hasObjectEdges(float cat) {
-	return abs(cat - ${CATEGORY.building.toFixed(1)}) < 0.5 || abs(cat - ${CATEGORY.roof.toFixed(1)}) < 0.5 ||
-	       abs(cat - ${CATEGORY.veg.toFixed(1)}) < 0.5 || abs(cat - ${CATEGORY.actor.toFixed(1)}) < 0.5;
+// architectural lines only: buildings, roofs (and the player / autos). Terrain, water,
+// vegetation, sky and UI pixels never draw a line.
+bool inks(float cat) {
+	return abs(cat - ${CATEGORY.building.toFixed(1)}) < 0.5 || abs(cat - ${CATEGORY.roof.toFixed(1)}) < 0.5 || abs(cat - ${CATEGORY.actor.toFixed(1)}) < 0.5;
 }
+bool isVeg(float cat) { return abs(cat - ${CATEGORY.veg.toFixed(1)}) < 0.5; }
+bool isUi(float cat) { return abs(cat - ${CATEGORY.ui.toFixed(1)}) < 0.5; }
+// integer texel fetches: the same texels at any DPR, so no shimmer when the resolution changes
+float linDepthAt(ivec2 p) { return -perspectiveDepthToViewZ(texelFetch(tDepth, p, 0).r, cameraNear, cameraFar); }
+vec3 decodeN(vec2 xy) { return vec3(xy, sqrt(max(0.0, 1.0 - dot(xy, xy)))); }
 
 void main() {
-	vec4 col = texture2D(tColor, vUv);
-	vec4 iC = texture2D(tInfo, vUv);
+	ivec2 pc = ivec2(gl_FragCoord.xy);
+	vec4 col = texelFetch(tColor, pc, 0);
+	vec4 iC = texelFetch(tInfo, pc, 0);
 	float catC = iC.z;
-	if (abs(catC - ${CATEGORY.ui.toFixed(1)}) < 0.5) { gl_FragColor = col; return; }
-	float dC = linDepth(vUv);
+	if (!inks(catC)) { gl_FragColor = col; return; }
+	float dC = linDepthAt(pc);
 
-	// thickness is defined in pixels at 1080p, so it looks the same at any DPR / window size
-	float px = max(1.0, uOutlineThickness * uOutlineScale * uResolution.y / 1080.0);
-	vec2 ox = vec2(uTexel.x * px, 0.0), oy = vec2(0.0, uTexel.y * px);
-	vec2 uvs[4];
-	uvs[0] = vUv - ox; uvs[1] = vUv + ox; uvs[2] = vUv - oy; uvs[3] = vUv + oy;
+	// thickness is defined in pixels at 1080p and rounded to whole texels
+	int px = max(1, int(floor(uOutlineThickness * uOutlineScale * uResolution.y / 1080.0 + 0.5)));
+	ivec2 lim = ivec2(uResolution) - 1;
+	ivec2 offs[4];
+	offs[0] = ivec2(-px, 0); offs[1] = ivec2(px, 0); offs[2] = ivec2(0, -px); offs[3] = ivec2(0, px);
 
 	float d[4];
-	float eNormal = 0.0, eId = 0.0;
+	float eNormal = 0.0, eId = 0.0, farther = 0.0;
 	vec3 nC = decodeN(iC.xy);
-	bool vegC = abs(catC - ${CATEGORY.veg.toFixed(1)}) < 0.5;
 	for (int i = 0; i < 4; i++) {
-		d[i] = linDepth(uvs[i]);
-		vec4 iN = texture2D(tInfo, uvs[i]);
-		if (abs(iN.z - ${CATEGORY.ui.toFixed(1)}) < 0.5) { d[i] = dC; continue; }
-		// surface category change, or a different object of an outlined category
-		if (abs(iN.z - catC) > 0.5) eId = 1.0;
-		else if (hasObjectEdges(catC) && abs(iN.w - iC.w) > 0.0004) eId = 1.0;
-		// crease edges (not on low-poly foliage, where every facet would get a line)
-		bool vegN = abs(iN.z - ${CATEGORY.veg.toFixed(1)}) < 0.5;
-		if (!vegC && !vegN && catC > 0.5) eNormal = max(eNormal, 1.0 - dot(nC, decodeN(iN.xy)));
+		ivec2 q = clamp(pc + offs[i], ivec2(0), lim);
+		vec4 iN = texelFetch(tInfo, q, 0);
+		d[i] = linDepthAt(q);
+		// a tree or label in FRONT of this wall is not this wall's edge: ignore that neighbour
+		if ((isVeg(iN.z) || isUi(iN.z)) && d[i] < dC) { d[i] = dC; continue; }
+		farther = max(farther, d[i] - dC);
+		if (abs(iN.z - catC) > 0.5 && d[i] >= dC * 0.999) eId = 1.0;              // building vs sky/ground/tree behind
+		else if (abs(iN.z - catC) < 0.5 && abs(iN.w - iC.w) > 0.0004) eId = 1.0;    // two buildings sharing a wall plane
+		if (inks(iN.z)) eNormal = max(eNormal, 1.0 - dot(nC, decodeN(iN.xy)));
 	}
-	// sky against sky is never an edge
-	if (catC < 0.5 && eId < 0.5) { gl_FragColor = col; return; }
-
-	// second derivative of linear depth: zero on any plane, including grazing ground,
-	// so only real discontinuities fire (no shimmer on the 2 km floor)
+	// second derivative of linear depth is zero on any plane; only count it where something
+	// lies behind this pixel, so each silhouette is drawn once, on the near side
 	float dd = max(abs(d[0] + d[1] - 2.0 * dC), abs(d[2] + d[3] - 2.0 * dC)) / max(dC, 1e-3);
 	float thr = mix(uDepthRange.x, uDepthRange.y, smoothstep(5.0, 60.0, dC));
 	thr = mix(thr, uDepthRange.z, smoothstep(60.0, 400.0, dC));
-	float eDepth = smoothstep(thr, thr * (1.0 + 4.0 * uSmoothMargin), dd);
+	float eDepth = farther > 0.0 ? smoothstep(thr, thr * (1.0 + 4.0 * uSmoothMargin), dd) : 0.0;
 	float eN = smoothstep(uNormalRange.x, uNormalRange.y, eNormal);
 
-	float e = max(eDepth, max(eN, eId));
+	float e = max(eId * uEdgeWeights.x, max(eDepth * uEdgeWeights.y, eN * uEdgeWeights.z));
 	float fade = 1.0 - smoothstep(uOutlineFade.x, uOutlineFade.y, dC);
 	col.rgb = mix(col.rgb, uOutlineColor, e * fade * uOutlineStrength);
 	gl_FragColor = col;
@@ -112,14 +114,16 @@ class GBufferOutlinePass extends Pass {
       cameraNear: { value: camera.near }, cameraFar: { value: camera.far },
       uOutlineThickness: { value: 1.0 },
       uOutlineColor: { value: new THREE.Color(0x2b2f33) },
-      uOutlineFade: { value: new THREE.Vector2(20, 400) },
+      uOutlineFade: { value: new THREE.Vector2(30, 350) },   // gone by ~350 m: the far skyline stays soft
       uOutlineScale: { value: 1.0 },
-      uSmoothMargin: { value: 0.35 },
+      uSmoothMargin: { value: 0.2 },
+      uEdgeWeights: { value: new THREE.Vector3(1.0, 0.75, 0.6) },
       uDepthRange: { value: new THREE.Vector3(0.08, 0.05, 0.03) },
       uNormalRange: { value: new THREE.Vector2(0.25, 0.45) },
       uOutlineStrength: { value: 0.85 },
     };
     this.fullscreenMaterial = new THREE.ShaderMaterial({
+      glslVersion: null,
       name: 'OutlineMaterial', uniforms: this.uniforms, vertexShader: FS_VERT, fragmentShader: OUTLINE_FRAG,
       depthTest: false, depthWrite: false,
     });
