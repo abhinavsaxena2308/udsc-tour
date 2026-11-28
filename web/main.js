@@ -122,8 +122,8 @@ scene.add(mapGltf.scene);
 
 // ---------------------------------------------------------------- vegetation (one BatchedMesh)
 function rng(seed) { return () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296; }
-const veg = buildVegetation({ gltf: treesGltf, trees: S.trees, bushes: S.bushes, gbuffer: POST });
-scene.add(veg.mesh);
+const veg = buildVegetation({ gltf: treesGltf, trees: S.trees, bushes: S.bushes, gbuffer: POST, renderer });
+scene.add(veg.mesh, veg.billboards);
 performance.mark('tour:vegetation');
 
 // ---------------------------------------------------------------- collision
@@ -569,6 +569,7 @@ function frame(now) {
   else if (!started) { cam.yaw += dt * 0.12; person.position.set(player.x, GROUND, player.z); }
   if (person.visible) animate(started && mode === 'foot' ? player.speed : 0, dt);
   updateCamera();
+  veg.update(dt, camera.position, sun, hemi);
   updateHud(dt);
   if (started) audio.update(dt, {
     x: player.x, z: player.z, mode, speed: player.speed, grounded: player.y === 0,
