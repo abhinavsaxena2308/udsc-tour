@@ -1,0 +1,27 @@
+# dependencies and build output
+node_modules/
+dist/
+
+# Python
+__pycache__/
+*.pyc
+
+# Blender auto-backups
+*.blend1
+
+# regenerable caches (tools/trees.py downloads this again)
+data/chm.npy
+data/chm_meta.txt
+
+# Blender writes facade PNGs here; they are embedded in campus.glb and not shipped
+web/assets/tex/
+
+# local notes
+prompt.txt
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log
