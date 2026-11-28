@@ -87,6 +87,7 @@ const URLS = {
 const draco = new DRACOLoader().setDecoderConfig({ type: 'wasm' });
 const ktx2 = new KTX2Loader().detectSupport(renderer);
 const loader = new GLTFLoader().setDRACOLoader(draco).setKTX2Loader(ktx2).setMeshoptDecoder(MeshoptDecoder);
+performance.mark('tour:load-start');
 const [S, mapGltf, treesGltf, animGltf, charGltf] = await Promise.all([
   fetch(URLS.scene).then((r) => r.json()),
   loader.loadAsync(URLS.campus, (e) => { if (e.total) bar.style.width = (e.loaded / e.total * 80) + '%'; }),
@@ -95,6 +96,7 @@ const [S, mapGltf, treesGltf, animGltf, charGltf] = await Promise.all([
   loader.loadAsync(URLS.student),   // the visible character
 ]);
 bar.style.width = '90%';
+performance.mark('tour:assets-loaded');
 
 const wallMeshes = [];
 mapGltf.scene.traverse((o) => {
@@ -122,6 +124,7 @@ scene.add(mapGltf.scene);
 function rng(seed) { return () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296; }
 const veg = buildVegetation({ gltf: treesGltf, trees: S.trees, bushes: S.bushes, gbuffer: POST });
 scene.add(veg.mesh);
+performance.mark('tour:vegetation');
 
 // ---------------------------------------------------------------- collision
 const [BX0, BY0, BX1, BY1] = S.bounds;
@@ -307,6 +310,7 @@ function makeLabel(text, major, food) {
   if (POST) patchMaterial(sp.material, CATEGORY.ui);
   return sp;
 }
+performance.mark('tour:collision');
 const places = [];
 for (const p of S.pois) {
   if (SKIP.has(p.kind) || !p.name || p.name.length > 46) continue;
@@ -321,6 +325,7 @@ for (const p of S.pois) {
 const namedRoads = S.roads.filter((r) => r.name).map((r) => ({ name: r.name, pts: r.pts.map((p) => [p[0], -p[1]]) }));
 
 // ---------------------------------------------------------------- minimap (pre-rendered, 1px = 1m)
+performance.mark('tour:labels');
 const mapCv = document.createElement('canvas');
 mapCv.width = Math.ceil(BX1 - BX0); mapCv.height = Math.ceil(BY1 - BY0);
 {
@@ -337,6 +342,7 @@ mapCv.width = Math.ceil(BX1 - BX0); mapCv.height = Math.ceil(BY1 - BY0);
   path(S.campus, true); g.setLineDash([10, 8]); g.lineWidth = 4; g.strokeStyle = '#d0271d'; g.stroke(); g.setLineDash([]);
 }
 const mini = $('mini'), mg = mini.getContext('2d');
+performance.mark('tour:minimap');
 function drawMini(x, z, heading) {
   const R = 95, span = 320;                      // metres shown across
   mg.save();
@@ -574,6 +580,7 @@ function frame(now) {
 }
 
 // ---------------------------------------------------------------- post-processing + time of day
+performance.mark('tour:post-start');
 if (POST) {
   post = await createPost({
     renderer, scene, camera, sunDir, tier: TIER,
@@ -622,6 +629,12 @@ for (const b of [$('go'), $('closePlaces')]) b.addEventListener('mouseenter', ()
 bar.style.width = '100%';
 const go = $('go');
 go.disabled = false;
+performance.mark('tour:ready');
+// startup stages in ms, for profiling: window.__tour.startup()
+const startupTimes = () => {
+  const m = Object.fromEntries(performance.getEntriesByType('mark').filter((e) => e.name.startsWith('tour:')).map((e) => [e.name.slice(5), Math.round(e.startTime)]));
+  return m;
+};
 go.textContent = 'Tour shuru karo';
 go.onclick = () => {
   started = true;
@@ -646,5 +659,5 @@ function capture(view) {
   person.visible = mode === 'foot';
   return url;
 }
-window.__tour = { audio, veg, body, player, cam, autos, places, teleport, blocked, keys, renderer, scene, camera, capture, post, tod, shared: gbShared, tier: POST ? TIER : 'off', get mode() { return mode; } };
+window.__tour = { startup: startupTimes, audio, veg, body, player, cam, autos, places, teleport, blocked, keys, renderer, scene, camera, capture, post, tod, shared: gbShared, tier: POST ? TIER : 'off', get mode() { return mode; } };
 requestAnimationFrame(frame);
