@@ -6,7 +6,8 @@ Writes, for each of morning / noon / evening:
 
 The grade is display-referred (sRGB in, sRGB out) and is applied after tone mapping.
 Palette: dusty warm Delhi highlights, shadows cool but never blue (sun 0xfff1d6,
-sky fill 0xcfe3ff in the scene).
+sky fill 0xcfe3ff in the scene). The runtime applies them at ~70 % strength
+(LUT3DEffect blend opacity), so the real sky scattering survives the grade.
 
 Run:  python tools/luts.py
 """
@@ -49,9 +50,11 @@ def lift_gamma_gain(c, lift=(0, 0, 0), gamma=(1, 1, 1), gain=(1, 1, 1)):
 
 
 def grade_noon(c):
-    c = split_tone(c, shadow=(-0.010, 0.002, 0.012), highlight=(0.030, 0.014, -0.022))
-    c = contrast(c, 0.10)
-    return saturate(c, 1.06)
+    # high key, low saturation, bright: Delhi midday glare
+    c = lift_gamma_gain(c, lift=(0.03, 0.03, 0.028), gamma=(1.06, 1.06, 1.05), gain=(1.02, 1.01, 0.99))
+    c = split_tone(c, shadow=(-0.006, 0.002, 0.010), highlight=(0.030, 0.016, -0.018))
+    c = contrast(c, -0.04)
+    return saturate(c, 0.9)
 
 
 def grade_morning(c):
@@ -62,7 +65,8 @@ def grade_morning(c):
 
 
 def grade_evening(c):
-    c = split_tone(c, shadow=(0.010, -0.006, 0.020), highlight=(0.070, 0.022, -0.050), balance=0.45)
+    # strong warm highlights, magenta-leaning shadows, golden
+    c = split_tone(c, shadow=(0.018, -0.010, 0.022), highlight=(0.070, 0.026, -0.050), balance=0.45)
     c = lift_gamma_gain(c, gamma=(1.02, 0.99, 0.95), gain=(1.03, 0.99, 0.93))
     c = contrast(c, 0.16)
     return saturate(c, 1.12)
