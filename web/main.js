@@ -8,6 +8,7 @@ import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { patchMaterial, patchSky, CATEGORY, shared as gbShared, categoryForMapMesh } from './render/gbuffer.js';
 import { createPost } from './render/post.js';
 import { createTimeOfDay } from './render/sky.js';
+import { buildVegetation } from './world/vegetation.js';
 
 // World axes: x = east, y = up, z = south (scene.json "y" north -> z = -y)
 const GROUND = 0.28;
@@ -75,7 +76,7 @@ const bar = document.querySelector('#bar i');
 const URLS = {
   scene: new URL('./assets/scene.json', import.meta.url).href,
   campus: new URL('./assets/campus.glb', import.meta.url).href,
-  veg: new URL('./assets/veg.glb', import.meta.url).href,
+  trees: new URL('./assets/trees.glb', import.meta.url).href,   // Kenney Nature Kit (CC0), tools/trees_pack.mjs
   anims: new URL('./assets/char/anims.glb', import.meta.url).href,
   student: new URL('./assets/char/student.glb', import.meta.url).href,
 };
@@ -85,10 +86,10 @@ const URLS = {
 const draco = new DRACOLoader().setDecoderConfig({ type: 'wasm' });
 const ktx2 = new KTX2Loader().detectSupport(renderer);
 const loader = new GLTFLoader().setDRACOLoader(draco).setKTX2Loader(ktx2).setMeshoptDecoder(MeshoptDecoder);
-const [S, mapGltf, vegGltf, animGltf, charGltf] = await Promise.all([
+const [S, mapGltf, treesGltf, animGltf, charGltf] = await Promise.all([
   fetch(URLS.scene).then((r) => r.json()),
   loader.loadAsync(URLS.campus, (e) => { if (e.total) bar.style.width = (e.loaded / e.total * 80) + '%'; }),
-  loader.loadAsync(URLS.veg),
+  loader.loadAsync(URLS.trees),
   loader.loadAsync(URLS.anims),     // Idle / Walk / Run clips + skeleton only (stripped from Soldier.glb)
   loader.loadAsync(URLS.student),   // the visible character
 ]);
@@ -116,55 +117,10 @@ mapGltf.scene.traverse((o) => {
 });
 scene.add(mapGltf.scene);
 
-// ---------------------------------------------------------------- vegetation (instanced, chunked for culling)
+// ---------------------------------------------------------------- vegetation (one BatchedMesh)
 function rng(seed) { return () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296; }
-const rand = rng(42);
-{
-  const protos = {};
-  vegGltf.scene.updateMatrixWorld(true);
-  vegGltf.scene.children.forEach((c) => {
-    const parts = [];
-    c.traverse((m) => { if (m.isMesh) parts.push(m); });
-    protos[c.name] = parts;
-  });
-  const CH = 260;
-  const chunks = new Map();
-  const add = (proto, x, z, s, sy) => {
-    const key = proto + '|' + Math.floor(x / CH) + '|' + Math.floor(z / CH);
-    if (!chunks.has(key)) chunks.set(key, { proto, items: [] });
-    chunks.get(key).items.push([x, z, s, sy]);
-  };
-  for (const t of S.trees) add('proto_tree' + t[3], t[0], -t[1], t[2], t[2] * (0.9 + rand() * 0.25));
-  for (const b of S.bushes) add('proto_bush', b[0], -b[1], b[2], b[2]);
-  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
-  const col = new THREE.Color();
-  let chunkIndex = 0;
-  for (const { proto, items } of chunks.values()) {
-    // trunk and crown of one tree share an instance index, so they share an outline id
-    const idOffset = 1 + 8192 * chunkIndex++;
-    for (const part of protos[proto] || []) {
-      const leafy = /lea|bush/.test(part.material.name);
-      const mat = part.material.clone();
-      if (leafy) mat.color.set(0xffffff);
-      if (POST) patchMaterial(mat, CATEGORY.veg, { id: 'instance', idOffset });
-      const im = new THREE.InstancedMesh(part.geometry, mat, items.length);
-      items.forEach(([x, z, s, sy], i) => {
-        q.setFromAxisAngle(up, (x * 12.9898 + z * 78.233) % 6.283);
-        m4.compose(new THREE.Vector3(x, 0, z), q, new THREE.Vector3(s, sy, s));
-        im.setMatrixAt(i, m4);
-        if (leafy) {
-          const h = Math.abs(Math.sin(x * 0.37 + z * 0.91));
-          col.setHSL(0.26 + h * 0.08, 0.5 + h * 0.15, 0.2 + ((x * 7 + z * 3) % 10 + 10) % 10 * 0.008);
-          im.setColorAt(i, col);
-        }
-      });
-      im.castShadow = true;
-      im.receiveShadow = true;
-      im.computeBoundingSphere();
-      scene.add(im);
-    }
-  }
-}
+const veg = buildVegetation({ gltf: treesGltf, trees: S.trees, bushes: S.bushes, gbuffer: POST });
+scene.add(veg.mesh);
 
 // ---------------------------------------------------------------- collision
 const [BX0, BY0, BX1, BY1] = S.bounds;
@@ -656,5 +612,5 @@ function capture(view) {
   person.visible = mode === 'foot';
   return url;
 }
-window.__tour = { body, player, cam, autos, places, teleport, blocked, keys, renderer, scene, camera, capture, post, tod, shared: gbShared, tier: POST ? TIER : 'off', get mode() { return mode; } };
+window.__tour = { veg, body, player, cam, autos, places, teleport, blocked, keys, renderer, scene, camera, capture, post, tod, shared: gbShared, tier: POST ? TIER : 'off', get mode() { return mode; } };
 requestAnimationFrame(frame);
