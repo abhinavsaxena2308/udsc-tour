@@ -11,6 +11,7 @@ import { createTimeOfDay } from './render/sky.js';
 import { buildVegetation } from './world/vegetation.js';
 import { createAudio } from './audio/controller.js';
 import { flattenMaterials, softenNormals, createSkyEnvironment } from './render/materials.js';
+import { createLabels } from './ui/labels.js';
 
 // World axes: x = east, y = up, z = south (scene.json "y" north -> z = -y)
 const GROUND = 0.28;
@@ -297,41 +298,15 @@ function makeAuto() {
 }
 
 // ---------------------------------------------------------------- places + labels
+// floating labels: one SDF atlas, one draw call, occlusion + collision (web/ui/labels.js)
 const MAJOR_KINDS = new Set(['building', 'college', 'park', 'university', 'pitch', 'school', 'hospital', 'place_of_worship']);
-const FOOD = new Set(['restaurant', 'cafe', 'fast_food', 'ice_cream', 'bar', 'pub']);
 const SKIP = new Set(['gate', 'bench', 'waste_basket', 'street_lamp', 'traffic_signals']);
-const labels = [];
-function makeLabel(text, major, food) {
-  const c = document.createElement('canvas');
-  const g = c.getContext('2d');
-  const fs = major ? 44 : 34;
-  g.font = `600 ${fs}px "Segoe UI", sans-serif`;
-  const w = Math.ceil(g.measureText(text).width) + 36;
-  c.width = w; c.height = fs + 26;
-  g.font = `600 ${fs}px "Segoe UI", sans-serif`;
-  g.fillStyle = major ? 'rgba(150,35,25,.9)' : food ? 'rgba(190,105,10,.88)' : 'rgba(20,26,38,.82)';
-  g.beginPath(); g.roundRect(0, 0, c.width, c.height, 14); g.fill();
-  g.fillStyle = '#fff'; g.textBaseline = 'middle'; g.fillText(text, 18, c.height / 2 + 2);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, sizeAttenuation: false, depthWrite: false, transparent: true }));
-  const k = 0.00052;
-  sp.scale.set(c.width * k, c.height * k, 1);
-  sp.renderOrder = 5;
-  if (POST) patchMaterial(sp.material, CATEGORY.ui);
-  return sp;
-}
 performance.mark('tour:collision');
+const labels = await createLabels({ scene: S, camera, renderer });
 const places = [];
 for (const p of S.pois) {
   if (SKIP.has(p.kind) || !p.name || p.name.length > 46) continue;
-  const major = MAJOR_KINDS.has(p.kind);
-  const sp = makeLabel(p.name, major, FOOD.has(p.kind));
-  sp.position.set(p.x, (p.h || (major ? 9 : 4.5)) + (major ? 5 : 1.5), -p.y);
-  sp.userData.range = major ? 520 : 110;
-  scene.add(sp);
-  labels.push(sp);
-  if (major) places.push({ name: p.name, x: p.x, z: -p.y });
+  if (MAJOR_KINDS.has(p.kind)) places.push({ name: p.name, x: p.x, z: -p.y });
 }
 const namedRoads = S.roads.filter((r) => r.name).map((r) => ({ name: r.name, pts: r.pts.map((p) => [p[0], -p[1]]) }));
 
@@ -575,7 +550,7 @@ function updateCamera() {
 let hudT = 0;
 function updateHud(dt) {
   drawMini(player.x, player.z, player.heading);
-  for (const l of labels) l.visible = Math.hypot(l.position.x - player.x, l.position.z - player.z) < l.userData.range;
+  labels.update(dt);
   const a = mode === 'foot' ? nearestAuto() : null;
   const pr = $('prompt');
   if (mode === 'drive') { pr.style.display = 'block'; pr.textContent = 'F — auto se utro    Space — brake'; }
@@ -615,6 +590,7 @@ function frame(now) {
   });
   if (post) post.render(dt);
   else renderer.render(scene, camera);
+  labels.render();
   requestAnimationFrame(frame);
 }
 
@@ -702,12 +678,11 @@ function capture(view) {
   camera.lookAt(tx, ty, tz);
   sun.target.position.set(Math.round(tx / 4) * 4, 0, Math.round(tz / 4) * 4);
   sun.position.copy(sun.target.position).addScaledVector(sunDir, 300);
-  for (const l of labels) l.visible = false;
   if (post) post.render(0);
   else renderer.render(scene, camera);
   const url = renderer.domElement.toDataURL('image/png');
   person.visible = mode === 'foot';
   return url;
 }
-window.__tour = { startup: startupTimes, audio, veg, body, player, cam, autos, places, teleport, blocked, keys, renderer, scene, camera, capture, post, tod, shared: gbShared, tier: POST ? TIER : 'off', get mode() { return mode; } };
+window.__tour = { labels, startup: startupTimes, audio, veg, body, player, cam, autos, places, teleport, blocked, keys, renderer, scene, camera, capture, post, tod, shared: gbShared, tier: POST ? TIER : 'off', get mode() { return mode; } };
 requestAnimationFrame(frame);
