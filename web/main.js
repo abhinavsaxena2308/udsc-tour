@@ -10,6 +10,7 @@ import { createPost } from './render/post.js';
 import { createTimeOfDay } from './render/sky.js';
 import { buildVegetation } from './world/vegetation.js';
 import { createAudio } from './audio/controller.js';
+import { flattenMaterials, softenNormals, createSkyEnvironment } from './render/materials.js';
 
 // World axes: x = east, y = up, z = south (scene.json "y" north -> z = -y)
 const GROUND = 0.28;
@@ -119,6 +120,7 @@ mapGltf.scene.traverse((o) => {
   }
 });
 scene.add(mapGltf.scene);
+flattenMaterials(mapGltf.scene);
 
 // ---------------------------------------------------------------- vegetation (one BatchedMesh)
 function rng(seed) { return () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296; }
@@ -236,6 +238,7 @@ for (const n in RECOLOR) {
 person.add(body);
 scene.add(person);
 if (POST) body.traverse((o) => { if (o.isMesh) patchMaterial(o.material, CATEGORY.actor, { constantId: 1 }); });
+softenNormals(body, 0.7);
 const srcSkeleton = new THREE.Skeleton(new THREE.SkeletonHelper(animGltf.scene).bones);
 const mixer = new THREE.AnimationMixer(skin);
 const anim = {};
@@ -265,15 +268,21 @@ function animate(speed, dt) {
 }
 
 // ---------------------------------------------------------------- auto-rickshaw
+const headlights = [];   // auto headlight materials, brightened at dusk
 function makeAuto() {
   const g = new THREE.Group();
-  g.add(box(1.3, 0.55, 2.3, 0x1f8a3b, 0, 0.62, 0));           // green body
+  const shell = box(1.3, 0.55, 2.3, 0x1f8a3b, 0, 0.62, 0);     // green body (painted metal)
+  shell.material.name = 'auto_body'; shell.material.metalness = 0.25; shell.material.roughness = 0.45;
+  g.add(shell);
   g.add(box(1.25, 0.08, 2.2, 0x111111, 0, 0.92, 0));
   g.add(box(1.3, 0.1, 2.1, 0xf2c21a, 0, 1.78, -0.1));          // yellow roof
   g.add(box(1.25, 0.8, 0.08, 0xf2c21a, 0, 1.36, -1.1));        // back panel
   for (const sx of [-0.6, 0.6]) g.add(box(0.06, 0.8, 0.06, 0x222222, sx, 1.34, 0.75));
   g.add(box(0.7, 0.5, 0.5, 0x1f8a3b, 0, 0.7, 1.3));            // nose
-  g.add(box(0.5, 0.25, 0.05, 0xfff3b0, 0, 0.9, 1.56));         // headlight
+  const lamp = box(0.5, 0.25, 0.05, 0xfff3b0, 0, 0.9, 1.56);   // headlight: glows (and blooms) at dusk
+  lamp.material.name = 'auto_headlight'; lamp.material.emissive.set(0xfff3b0);
+  headlights.push(lamp.material);
+  g.add(lamp);
   g.add(box(1.0, 0.3, 0.5, 0x3a3a3a, 0, 1.0, -0.6));           // seat
   const wheelGeo = new THREE.CylinderGeometry(0.28, 0.28, 0.16, 14);
   wheelGeo.rotateZ(Math.PI / 2);
@@ -593,10 +602,12 @@ if (POST) {
   });
   resize();
 }
+let skyEnv = null;   // created after the first tod.set(), which already calls onSkyChange
 const tod = createTimeOfDay({
   scene, sky, sun, hemi, renderer, sunDir, shared: gbShared,
   setLutWeights: post ? post.setLutWeights : () => {},
   setBloomThreshold: post?.setBloomThreshold,
+  onChange: () => onSkyChange(),
 });
 const todRange = $('todRange');
 function syncTod() { todRange.value = tod.t; $('todLabel').textContent = tod.label; }
@@ -605,6 +616,13 @@ todRange.addEventListener('input', () => { tod.set(+todRange.value); $('todLabel
 todRange.addEventListener('change', () => todRange.blur());
 tod.set(0.5);
 syncTod();
+// soft sky lighting for the PBR materials, rebuilt when the time of day changes
+function onSkyChange() {
+  skyEnv?.invalidate();
+  for (const m of headlights) m.emissiveIntensity = 0.2 + 5 * gbShared.uNight.value;
+}
+skyEnv = createSkyEnvironment(renderer, scene, sky);
+onSkyChange();
 
 // ---------------------------------------------------------------- audio
 // created now, but the AudioContext only exists after the first click (autoplay policy)
