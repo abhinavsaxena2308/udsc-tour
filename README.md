@@ -17,7 +17,7 @@ npm run serve        # no-build server: node server.js -> http://localhost:5180
 ```
 
 Controls: `W A S D` move, `Shift` run, `Space` jump, mouse to look, `F` enter/exit auto,
-`T` places menu, `L` time of day.
+`T` places menu, `L` time of day, `H` horn (in the auto), `M` mute.
 
 URL options: `?q=low|mid|high` post-processing tier, `?post=0` disable post-processing.
 
@@ -45,6 +45,9 @@ python tools/luts.py                      # colour-grading LUTs
 - Map data © OpenStreetMap contributors, available under the
   [ODbL](https://www.openstreetmap.org/copyright).
 - Tree positions derived from the Meta / WRI Global Canopy Height map (1 m), CC BY 4.0.
+- Footstep and UI sounds from Kenney's [Impact Sounds](https://kenney.nl/assets/impact-sounds) and
+  [Interface Sounds](https://kenney.nl/assets/interface-sounds), CC0 (`npm run audio` rebuilds them).
+  Ambiences, the auto-rickshaw engine, the horn and the music are synthesised in `web/audio/`.
 - Tree and bush models from Kenney's [Nature Kit](https://kenney.nl/assets/nature-kit), CC0.
   To rebuild `web/assets/trees.glb`, extract the kit to `data/kenney_src/extracted/` and run `npm run trees`.
 - Character animation from the three.js examples (`Soldier.glb`, Mixamo); character model
