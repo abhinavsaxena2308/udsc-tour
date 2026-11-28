@@ -5,6 +5,7 @@ import { defineConfig } from 'vite';
 export default defineConfig({
   root: 'web',
   base: './',
+  publicDir: 'public',            // web/public -> dist/ as-is (sounds)
   build: {
     outDir: '../dist',
     emptyOutDir: true,

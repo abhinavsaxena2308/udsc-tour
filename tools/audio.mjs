@@ -1,4 +1,4 @@
-// Copy the chosen Kenney CC0 sounds into web/assets/audio/ and write an MP3 fallback
+// Copy the chosen Kenney CC0 sounds into web/public/audio/ and write an MP3 fallback
 // next to each Ogg (browsers without Ogg Vorbis load `${name}.mp3`).
 //
 //   npm run audio
@@ -17,7 +17,7 @@ import { Mp3Encoder } from '@breezystack/lamejs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const K = path.join(ROOT, 'data', 'kenney_src');
-const OUT = path.join(ROOT, 'web', 'assets', 'audio');
+const OUT = path.join(ROOT, 'web', 'public', 'audio');   // served as-is by Vite and server.js
 
 // output name -> source file
 export const SOUNDS = {

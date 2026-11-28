@@ -12,11 +12,12 @@ const zlib = require('zlib');
 const PORT = process.env.PORT || 5180;
 const WEB = path.join(__dirname, 'web');
 const MODS = path.join(__dirname, 'node_modules');
+const PUBLIC = path.join(WEB, 'public');   // like Vite's publicDir: served at the site root
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.json': 'application/json; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.glb': 'model/gltf-binary', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml',
-  '.wasm': 'application/wasm', '.ktx2': 'image/ktx2',
+  '.wasm': 'application/wasm', '.ktx2': 'image/ktx2', '.ogg': 'audio/ogg', '.mp3': 'audio/mpeg',
 };
 const COMPRESSIBLE = new Set(['.html', '.js', '.json', '.css', '.svg', '.wasm']);
 const IMPORTMAP = `<script type="importmap">
@@ -30,7 +31,9 @@ const gzCache = new Map();   // file -> { mtime, buf }
 
 function resolve(url) {
   if (url.startsWith('/node_modules/')) return [MODS, url.slice('/node_modules/'.length)];
-  return [WEB, url.slice(1)];
+  const rel = url.slice(1);
+  if (rel && fs.existsSync(path.join(PUBLIC, rel))) return [PUBLIC, rel];
+  return [WEB, rel];
 }
 
 function send(req, res, file, buf) {
