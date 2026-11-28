@@ -9,6 +9,7 @@ import { patchMaterial, patchSky, CATEGORY, shared as gbShared, categoryForMapMe
 import { createPost } from './render/post.js';
 import { createTimeOfDay } from './render/sky.js';
 import { buildVegetation } from './world/vegetation.js';
+import { createAudio } from './audio/controller.js';
 
 // World axes: x = east, y = up, z = south (scene.json "y" north -> z = -y)
 const GROUND = 0.28;
@@ -394,7 +395,7 @@ function nearestAuto() {
   for (const a of autos) { const d = Math.hypot(a.x - player.x, a.z - player.z); if (d < bd) { bd = d; best = a; } }
   return best;
 }
-function enterAuto(a) { mode = 'drive'; riding = a; person.visible = false; $('speed').style.display = 'block'; }
+function enterAuto(a) { mode = 'drive'; riding = a; person.visible = false; $('speed').style.display = 'block'; audio.enterAuto(a.mesh); }
 function exitAuto() {
   const a = riding;
   const side = [Math.cos(a.heading), -Math.sin(a.heading)];
@@ -403,6 +404,7 @@ function exitAuto() {
   [player.x, player.z] = spot || freeSpot(a.x, a.z, 0.6);
   player.heading = a.heading; a.speed = 0;
   mode = 'foot'; riding = null; person.visible = true; $('speed').style.display = 'none';
+  audio.exitAuto();
 }
 
 // ---------------------------------------------------------------- input
@@ -412,7 +414,9 @@ addEventListener('keydown', (e) => {
   if (!started) return;
   if (e.code === 'KeyF') { if (mode === 'drive') exitAuto(); else { const a = nearestAuto(); if (a) enterAuto(a); } }
   if (e.code === 'KeyT') togglePlaces();
-  if (e.code === 'KeyL') { tod.cycle(); syncTod(); }
+  if (e.code === 'KeyL') { tod.cycle(); syncTod(); audio.playUI('switch'); }
+  if (e.code === 'KeyH' && mode === 'drive') audio.horn();
+  if (e.code === 'KeyM') { audio.toggleMute(); syncVolume(); }
   if (e.code === 'Space') e.preventDefault();
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
@@ -435,6 +439,7 @@ function togglePlaces(force) {
   const show = force ?? placesEl.style.display !== 'flex';
   placesEl.style.display = show ? 'flex' : 'none';
   if (show) document.exitPointerLock?.();
+  audio.playUI(show ? 'open' : 'close');
 }
 {
   const list = $('list');
@@ -442,7 +447,8 @@ function togglePlaces(force) {
   for (const p of sorted) {
     const b = document.createElement('button');
     b.textContent = p.name;
-    b.onclick = () => { teleport(p.x, p.z); togglePlaces(false); };
+    b.onclick = () => { teleport(p.x, p.z); togglePlaces(false); audio.playUI('teleport'); };
+    b.onmouseenter = () => audio.playUI('hover', 0.4);
     list.appendChild(b);
   }
   $('closePlaces').onclick = () => togglePlaces(false);
@@ -475,9 +481,11 @@ function updateFoot(dt) {
   else if (!blocked(player.x, nz, R)) player.z = nz;
   else player.speed = 0;
   if (keys.has('Space') && player.y === 0) player.vy = 6.2;
+  const wasAirborne = player.y > 0;
   player.vy -= 18 * dt;
   player.y = Math.max(0, player.y + player.vy * dt);
   if (player.y === 0) player.vy = 0;
+  if (wasAirborne && player.y === 0) audio.land();
 
   person.position.set(player.x, GROUND + player.y, player.z);
   person.rotation.y = player.heading;
@@ -556,6 +564,10 @@ function frame(now) {
   if (person.visible) animate(started && mode === 'foot' ? player.speed : 0, dt);
   updateCamera();
   updateHud(dt);
+  if (started) audio.update(dt, {
+    x: player.x, z: player.z, mode, speed: player.speed, grounded: player.y === 0,
+    phase: stepPhase(), autoSpeed: riding ? riding.speed : 0,
+  });
   if (post) post.render(dt);
   else renderer.render(scene, camera);
   requestAnimationFrame(frame);
@@ -586,6 +598,27 @@ todRange.addEventListener('change', () => todRange.blur());
 tod.set(0.5);
 syncTod();
 
+// ---------------------------------------------------------------- audio
+// created now, but the AudioContext only exists after the first click (autoplay policy)
+const audio = createAudio({ camera, scene: S, baseUrl: new URL('audio/', document.baseURI).href, tier: TIER });
+/** 0..1 position in the dominant walk/run cycle, for footsteps (two steps per cycle). */
+function stepPhase() {
+  const a = anim.Run.getEffectiveWeight() > anim.Walk.getEffectiveWeight() ? anim.Run : anim.Walk;
+  const d = a.getClip().duration;
+  return d ? (a.time % d) / d : 0;
+}
+const volRange = $('volRange'), muteBtn = $('muteBtn');
+function syncVolume() {
+  volRange.value = audio.muted ? 0 : audio.volume;
+  muteBtn.textContent = audio.muted ? 'Band' : 'Chalu';
+  muteBtn.setAttribute('aria-pressed', String(audio.muted));
+}
+volRange.addEventListener('input', () => { audio.setVolume(+volRange.value); syncVolume(); });
+volRange.addEventListener('change', () => volRange.blur());
+muteBtn.addEventListener('click', () => { audio.toggleMute(); syncVolume(); muteBtn.blur(); });
+syncVolume();
+for (const b of [$('go'), $('closePlaces')]) b.addEventListener('mouseenter', () => audio.playUI('hover', 0.4));
+
 bar.style.width = '100%';
 const go = $('go');
 go.disabled = false;
@@ -595,6 +628,7 @@ go.onclick = () => {
   $('start').style.display = 'none';
   cam.yaw = player.heading + Math.PI;
   lockMouse();
+  audio.start().then(() => audio.playUI('confirm')).catch((err) => console.warn('audio unavailable', err));
 };
 // Debug: render one frame from a fixed camera and return it as a PNG data URL.
 // Used for before/after comparisons; the game camera is restored on the next frame.
@@ -612,5 +646,5 @@ function capture(view) {
   person.visible = mode === 'foot';
   return url;
 }
-window.__tour = { veg, body, player, cam, autos, places, teleport, blocked, keys, renderer, scene, camera, capture, post, tod, shared: gbShared, tier: POST ? TIER : 'off', get mode() { return mode; } };
+window.__tour = { audio, veg, body, player, cam, autos, places, teleport, blocked, keys, renderer, scene, camera, capture, post, tod, shared: gbShared, tier: POST ? TIER : 'off', get mode() { return mode; } };
 requestAnimationFrame(frame);
