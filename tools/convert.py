@@ -238,6 +238,9 @@ for e in els:
                 w = max(w, lanes * 3.4)
         except ValueError:
             pass
+        # one-way traffic (OSM oneway=yes/-1, roundabouts are implied one-way); traffic.js reads it
+        ow = t.get("oneway")
+        oneway = 1 if ow in ("yes", "true", "1") or t.get("junction") == "roundabout" else -1 if ow == "-1" else 0
         # split at the bbox edge
         run = []
         for p in pts + [None]:
@@ -245,9 +248,12 @@ for e in els:
                 run.append(p)
             else:
                 if len(run) > 1:
-                    roads.append({"kind": hw, "name": name_of(t), "w": w,
-                                  "bridge": t.get("bridge") == "yes",
-                                  "pts": [r2(q) for q in run]})
+                    road = {"kind": hw, "name": name_of(t), "w": w,
+                            "bridge": t.get("bridge") == "yes",
+                            "pts": [r2(q) for q in run]}
+                    if oneway:
+                        road["oneway"] = oneway
+                    roads.append(road)
                 run = []
         continue
     if t.get("barrier") in ("wall", "fence") and not closed:
