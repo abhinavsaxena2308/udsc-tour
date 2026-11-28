@@ -42,8 +42,9 @@ const lerp = (a, b, k) => a + (b - a) * k;
  * @param {object} p.shared            G-buffer shared uniforms (aerial haze, window glow)
  * @param {(w: Record<string, number>) => void} p.setLutWeights
  * @param {(v: number) => void} [p.setBloomThreshold]
+ * @param {(t: number) => void} [p.onChange]   after every change (sky environment, headlights)
  */
-export function createTimeOfDay({ scene, sky, sun, hemi, renderer, sunDir, shared, setLutWeights, setBloomThreshold }) {
+export function createTimeOfDay({ scene, sky, sun, hemi, renderer, sunDir, shared, setLutWeights, setBloomThreshold, onChange }) {
   scene.fog = new THREE.FogExp2(PRESETS[1].fog, PRESETS[1].fogDensity);
   let current = -1;
 
@@ -93,6 +94,7 @@ export function createTimeOfDay({ scene, sky, sun, hemi, renderer, sunDir, share
     w[b.name] += s;
     setLutWeights(w);
     setBloomThreshold?.(lerp(a.bloom, b.bloom, s));
+    onChange?.(t);
   }
 
   function cycle() {
