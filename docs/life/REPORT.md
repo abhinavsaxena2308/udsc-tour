@@ -1,8 +1,8 @@
 # Ambient life (life.txt) — progress
 
 Order from the brief: 1 traffic → 2 pedestrians → 3 shop crowds → 4 birds → 5 animals.
-**Done so far: item 1 (traffic, placeholder car models) and item 2 (pedestrians, one base
-avatar).** Items 3–5 are not started.
+**Done so far: item 1 (traffic, placeholder car models), item 2 (pedestrians, one base
+avatar) and item 3 (shop crowds).** Items 4–5 are not started.
 
 ## Item 1 — Traffic
 
@@ -103,7 +103,7 @@ Measured with the browser pane hidden (it throttles), 1280×960 canvas, not 1080
 |---|---|---|
 | Agents | — | 100 spawned, all simulated (within 165 m), 30–32 drawn in a campus-core view |
 | Within 120 m of the player | — | 47–52 |
-| Draw calls (`renderer.render`, incl. shadow pass) | 72 | 74 (**1 draw call** for all people + 1 in the shadow map) |
+| Draw calls (`renderer.render`, incl. shadow pass) | 72 | 74 (**1 draw call** for all people + 1 in the shadow map; item 3 later added a mid-LOD layer, +1) |
 | Triangles | 261,109 | 1,173,295 (13,431 per person, drawn twice: colour + shadow) |
 | Frame time, same view, median of 8 × 12 frames | 1.85 ms | 1.91 ms (cleanest run; later runs were 6–12 ms either way because of throttling) |
 | Pedestrian CPU per frame | — | 0.4–0.6 ms (one noisy run 1.4 ms) |
@@ -131,11 +131,8 @@ hair, backpack); `ped-feet.png` (crowd next to the player, both on the ground).
    could fill it later.
 2. **No new animations.** Only the Soldier's Idle / Walk / Run exist. Talking rings and
    phone stops use Idle, so standing people hold the Soldier's slightly wide-armed idle.
-3. **No mid LOD and no far billboards.** Everyone is full detail (13.4k tris) up to 120 m
-   and not drawn beyond. Adding a decimated LOD would mean a second draw call (or a
-   simplifier in the browser); the measured GPU cost here was small, but the triangle count
-   (+0.9 M) will matter on weak GPUs. A person at 120 m is a few pixels tall, so the cut is
-   barely visible, but it is a pop, not a fade.
+3. **No far billboards.** People are not drawn beyond 120 m (a few pixels tall), so there is
+   a small pop rather than a fade. A mid LOD was added with item 3, see below.
 4. **`InstancedMesh` + bone texture indexed by frame**, not abeto's `BatchedMesh` + one
    skeleton per instance. All people share one geometry, so instancing is simpler and the
    bone texture holds animation frames (82 rows) instead of 64 live skeletons; still one draw
@@ -153,8 +150,54 @@ hair, backpack); `ped-feet.png` (crowd next to the player, both on the ground).
 - The retargeted animation sets bone rotations in world space, so turning the avatar before
   baking has no effect; yaw is applied per instance instead.
 
-## Items 3–5 — not started
+## Item 3 — Shop and canteen crowds
 
-Shop crowds can reuse the same crowd mesh (standing rings at food / shop POIs). Birds and
-animals need models; the no-login route is to build simple ones in code, or download CC0
-packs, each confirmed with licence and size and recorded in `data/ASSETS.md`.
+No download, no login: same crowd mesh, same avatar.
+
+### What shipped
+
+| Piece | Where |
+|---|---|
+| Standing people at every food POI (restaurant, cafe, fast_food, ice_cream, coffee, …) and at shops (convenience, clothes, pharmacy, copyshop, …): 3–8 per food POI, 2–4 per shop | `web/world/crowds.js` |
+| Placement: nearest open ground to the POI, a loose cluster in front of it; most face the counter, ~40 % of neighbours pair up facing each other; 0.75 m apart, never inside `blocked()` | `crowds.js` |
+| Traffic lanes stay clear: on narrow lanes (≤ 8 m) people may stand on the strip in front of the shops, outside the traffic lane; on wider roads they must be off the carriageway | `crowds.js` |
+| Dense markets are thinned: a POI with many shops within 35 m gets fewer people (×0.35–1), or Satya Niketan's lanes filled wall to wall | `crowds.js` |
+| Idle only, each with its own phase and speed; now and then someone turns to glance around and settles back | `crowds.js` |
+| Walkers steer around the standing people | `pedestrians.js` |
+| **Mid LOD for the whole crowd:** a second layer with the same vertices and a meshoptimizer-simplified index (13,821 → 3,731 tris), used beyond 35 m; it casts no shadow. Walkers and shop crowds share one draw list (`crowd.begin / push / end`) | `web/world/crowdmesh.js`, `main.js`, `server.js` (importmap entry) |
+| Walker density near food POIs capped lower, so the market no longer pulls every walker in | `pedestrians.js` |
+
+### Numbers
+
+| | |
+|---|---|
+| Standing people | 106 at 68 POIs (all 57 food POIs have people) |
+| Densest spot | ~29 standing within 40 m in Satya Niketan |
+| Draw calls, market view, crowd hidden → shown | 77 → 80 (near layer + its shadow + mid layer). Walkers + shop crowds together: **+3** |
+| Triangles, same view | 198,449 → 590,367 (5 near, 68 mid drawn) |
+| Frame time, same view | 0.83–1.29 ms either way (noise, pane hidden) |
+| CPU per frame | shop crowds 0.014 ms; walkers 0.14 ms in that view |
+| Startup | crowd build ~115–380 ms (varies run to run; now includes the simplifier) |
+| Wire bytes added | meshopt simplifier bundled: +57 KB raw / +22 KB gzip in the main chunk; `crowds.js` ≈ 3 KB gzip |
+| Inside a building | 0 standing, 0 / 3,000 walker samples |
+
+Screenshots: `shops-off-on.png` (Satya Niketan, same camera, crowd hidden vs shown, morning /
+noon / evening), full size in `shop-{morning,noon,evening}-{off,on}.png`; `shop-closeup.png`.
+
+### Deviations, and why
+
+1. **+3 draw calls for people, not 1.** The mid LOD is its own instanced mesh (and the near
+   layer has a shadow pass). Without it the market view drew 2.5 M triangles; with it, 0.59 M.
+   The brief's item 2 limit (one draw call) was traded for this.
+2. **Every food POI in the OSM data is in Satya Niketan market**, so that is where all
+   crowds are. The campus has no mapped canteen, and the `canteen` audio only plays near
+   those POIs too, so every place with crowd audio now has people.
+3. **No seated people, no eating / talking gestures**: only the Soldier's Idle exists
+   (no Mixamo without a login).
+4. **Fewer than 3–8 per POI where shops are packed together** (thinned ×0.35–1), or there
+   would be ~400 people in a few lanes.
+
+## Items 4–5 — not started
+
+Birds and animals need models; the no-login route is to build simple ones in code, or
+download CC0 packs, each confirmed with licence and size and recorded in `data/ASSETS.md`.
