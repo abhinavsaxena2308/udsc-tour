@@ -19,7 +19,7 @@ import * as THREE from 'three';
 
 const WALKABLE = new Set([...DRIVABLE, 'footway', 'path', 'pedestrian', 'steps', 'track']);
 const SIM_RADIUS = 165;        // agents beyond this are recycled closer (out of sight)
-const DRAW_RADIUS = 120;       // beyond this a person is a few pixels tall: not drawn
+const DRAW_RADIUS = 120;       // crowdmesh.js draws people up to this distance
 const SPAWN_MIN = 35, SPAWN_MAX = 150;
 const RADIUS = 0.3;            // body radius for collision
 const PERSONAL = 1.2;          // separation distance
@@ -42,6 +42,23 @@ const SHOES = [0xeeeeee, 0x1e1e1e, 0x5a3b26, 0x7d7f84, 0xd9d2c3];
 const BAGS = [0x1f4e8c, 0x1b1b1d, 0x7a2430, 0x3d5a3a, 0x8b5a2b, 0x555b66, 0xc9b28a, 0x2d7d7a];
 const lin = (hex) => { const c = new THREE.Color(hex); return [c.r, c.g, c.b]; };
 
+/** A random person: clothes, skin tone, hair, bag, height. Shared with the shop crowds. */
+export function makeLook(rand, bagChance = 0.62) {
+  const pick = (arr) => arr[Math.floor(rand() * arr.length)];
+  const longHair = rand() < 0.42;
+  const r = rand() / bagChance;
+  const flags = (longHair ? FLAG.LONG_HAIR : 0) | (r < 0.73 ? FLAG.BACKPACK : r < 1 ? FLAG.SLING : 0);
+  const bag = new THREE.Color(pick(BAGS)).convertLinearToSRGB();
+  return {
+    flags,
+    top: lin(pick(TOPS)), bottom: lin(pick(BOTTOMS)), shoes: lin(pick(SHOES)),
+    skin: 0.7 + rand() * 0.55,
+    hair: 0.7 + rand() * 1.3,
+    bag: Math.round(bag.r * 255) * 65536 + Math.round(bag.g * 255) * 256 + Math.round(bag.b * 255),
+    scale: longHair ? 0.93 + rand() * 0.07 : 0.96 + rand() * 0.11,
+  };
+}
+
 /**
  * @param {object} o
  * @param {object} o.scene     scene.json
@@ -50,8 +67,9 @@ const lin = (hex) => { const c = new THREE.Color(hex); return [c.r, c.g, c.b]; }
  * @param {number} o.ground    walking height
  * @param {()=>number} o.rand
  * @param {number} o.count     agents
+ * @param {{x:number,z:number}[]} [o.statics]  people standing still (shop crowds): walked around
  */
-export function createPedestrians({ scene: S, crowd, blocked, ground, rand, count }) {
+export function createPedestrians({ scene: S, crowd, blocked, ground, rand, count, statics = [] }) {
   // parks and plazas often have no mapped paths inside (Jheel Park has none within 150 m),
   // so their outlines, pulled 2 m inward, become walking loops too
   const loops = S.areas.filter((a) => a.kind === 'park' || a.kind === 'plaza' || a.kind === 'pedestrian').map((a) => {
@@ -78,25 +96,9 @@ export function createPedestrians({ scene: S, crowd, blocked, ground, rand, coun
     for (const d of dests) { const dd = Math.hypot(d.x - pt.x, d.z - pt.z); if (dd < 70) f += d.w * (1 - dd / 70) * 0.6; }
     if (e.walkway) f *= 1.6;
     if (e.kind === 'trunk' || e.kind === 'primary' || e.kind === 'trunk_link') f *= 0.6;
-    e.density = Math.min(6, f);
+    e.density = Math.min(3.5, f);   // capped so the market does not draw every walker in
   }
 
-  // ---------------------------------------------------------------- looks
-  const pick = (arr) => arr[Math.floor(rand() * arr.length)];
-  function makeLook() {
-    const longHair = rand() < 0.42;
-    const r = rand();
-    const flags = (longHair ? FLAG.LONG_HAIR : 0) | (r < 0.45 ? FLAG.BACKPACK : r < 0.62 ? FLAG.SLING : 0);
-    const bag = new THREE.Color(pick(BAGS)).convertLinearToSRGB();
-    return {
-      flags,
-      top: lin(pick(TOPS)), bottom: lin(pick(BOTTOMS)), shoes: lin(pick(SHOES)),
-      skin: 0.7 + rand() * 0.55,
-      hair: 0.7 + rand() * 1.3,
-      bag: Math.round(bag.r * 255) * 65536 + Math.round(bag.g * 255) * 256 + Math.round(bag.b * 255),
-      scale: longHair ? 0.93 + rand() * 0.07 : 0.96 + rand() * 0.11,
-    };
-  }
 
   // ---------------------------------------------------------------- agents
   const agents = [];
@@ -184,7 +186,7 @@ export function createPedestrians({ scene: S, crowd, blocked, ground, rand, coun
       side: rand() < 0.5 ? 1 : -1, lane: rand() * 0.6,
       base: 1.1 + rand() * 0.5, run: false, mode: 'walk', wait: 0, stuck: 0,
       dest: null, leader: null, slot: 0, chat: null,
-      look: look || makeLook(), animT: rand() * 10, idleT: rand() * 10, wIdle: 0,
+      look: look || makeLook(rand), animT: rand() * 10, idleT: rand() * 10, wIdle: 0,
     };
     agents.push(a);
     return a;
@@ -280,11 +282,19 @@ export function createPedestrians({ scene: S, crowd, blocked, ground, rand, coun
       c.push(a);
     }
   }
+  const staticCells = new Map();
+  for (const o of statics) {
+    const k = cellKey(o.x, o.z);
+    if (!staticCells.has(k)) staticCells.set(k, []);
+    staticCells.get(k).push(o);
+  }
   function* around(a) {
     const cx = Math.floor(a.x / 2), cz = Math.floor(a.z / 2);
     for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
-      const c = cells.get((cx + i + 4096) * 8192 + cz + j + 4096);
+      const k = (cx + i + 4096) * 8192 + cz + j + 4096;
+      const c = cells.get(k), st = staticCells.get(k);
       if (c) yield* c;
+      if (st) yield* st;
     }
   }
   function separation(a, player, out) {
@@ -403,16 +413,15 @@ export function createPedestrians({ scene: S, crowd, blocked, ground, rand, coun
   }
 
   // ---------------------------------------------------------------- update + draw
-  const frustum = new THREE.Frustum(), pv = new THREE.Matrix4(), sphere = new THREE.Sphere(new THREE.Vector3(), 1.1);
   const clip = crowd.clips;
   let spawned = false, simulated = 0, visible = 0, recycleT = 0;
 
   /**
+   * Simulate, then queue the visible people on the crowd mesh (between crowd.begin / end).
    * @param {number} dt
    * @param {{x:number,z:number,onFoot:boolean,view?:{x:number,z:number}}} player
-   * @param {THREE.Camera} camera
    */
-  function update(dt, player, camera) {
+  function update(dt, player) {
     if (!spawned) { spawnAll(player); spawned = true; }
     dt = Math.min(dt, 0.05);
     if ((recycleT -= dt) <= 0) { recycleT = 0.2; recycle(player); }
@@ -424,22 +433,15 @@ export function createPedestrians({ scene: S, crowd, blocked, ground, rand, coun
     const p = player.onFoot ? player : null;
     for (const a of nearby) step(a, dt, p);
 
-    pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-    frustum.setFromProjectionMatrix(pv);
-    let n = 0;
+    visible = 0;
     for (const a of nearby) {
-      if (Math.hypot(a.x - camera.position.x, a.z - camera.position.z) > DRAW_RADIUS) continue;
-      sphere.center.set(a.x, ground + 0.9, a.z);
-      if (!frustum.intersectsSphere(sphere)) continue;
       const moveClip = a.run ? clip.Run : clip.Walk;
       const rowMove = frameRow(moveClip, a.animT);
       const rowIdle = frameRow(clip.Idle, a.idleT);
       let rowA = rowMove, rowB = rowIdle, w = a.wIdle;
       if (w > 0.995) { rowA = rowIdle; w = 0; } else if (w < 0.005) w = 0;
-      crowd.set(n++, a.x, ground, a.z, a.heading, a.look.scale, rowA, rowB, w, a.look);
+      if (crowd.push(a.x, ground, a.z, a.heading, a.look.scale, rowA, rowB, w, a.look)) visible++;
     }
-    visible = n;
-    crowd.commit(n);
   }
 
   return {
