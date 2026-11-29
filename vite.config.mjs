@@ -11,7 +11,7 @@ export default defineConfig({
     emptyOutDir: true,
     target: 'es2022',             // main.js uses top-level await
     assetsInlineLimit: 0,         // never inline .glb / .json into the JS bundle
-    chunkSizeWarningLimit: 1100,     // three + postprocessing in one chunk (~300 KB gzip)
+    chunkSizeWarningLimit: 1200,     // three + postprocessing + meshopt simplifier in one chunk (~350 KB gzip)
   },
   server: { port: 5173 },
   preview: { port: 4173 },

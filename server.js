@@ -24,7 +24,8 @@ const IMPORTMAP = `<script type="importmap">
 { "imports": {
   "three": "/node_modules/three/build/three.module.js",
   "three/addons/": "/node_modules/three/examples/jsm/",
-  "postprocessing": "/node_modules/postprocessing/build/index.js"
+  "postprocessing": "/node_modules/postprocessing/build/index.js",
+  "meshoptimizer/simplifier": "/node_modules/meshoptimizer/meshopt_simplifier.js"
 } }
 </script>`;
 const gzCache = new Map();   // file -> { mtime, buf }
