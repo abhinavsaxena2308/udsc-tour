@@ -112,10 +112,10 @@ bar.style.width = '90%';
 performance.mark('tour:assets-loaded');
 
 // which window layout each facade texture has (render/gbuffer.js WINDOW_RECT); the landmark
-// extras (buildings_arts_concrete, _stone, buildings_library_white) have none
+// extras (buildings_arts_concrete, buildings_cafe_buff, ...) have none
 const WINDOWS_OF = {
   brick: 'standard', cream: 'standard', yellow: 'standard', pink: 'standard', white: 'standard', grey: 'standard',
-  glass: 'glass', arts: 'arts', library: 'library',
+  glass: 'glass', arts: 'arts', library: 'library', cafe: 'cafe', cafe_glass: 'cafe_glass',
 };
 const wallMeshes = [];
 mapGltf.scene.traverse((o) => {

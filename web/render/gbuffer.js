@@ -28,6 +28,8 @@ const WINDOW_RECT = {
   glass: [6 / 256, 10 / 256, 250 / 256, 236 / 256],
   arts: [0, 92 / 256, 1, 176 / 256],          // ribbon window (tools/build_map.py facade_arts)
   library: [52 / 256, 40 / 256, 204 / 256, 206 / 256],
+  cafe: [70 / 256, 70 / 256, 186 / 256, 176 / 256],
+  cafe_glass: [14 / 256, 12 / 256, 114 / 256, 244 / 256],   // glazed half of the two-bay repeat
 };
 
 const DECL_FRAG = `
