@@ -335,6 +335,12 @@ export function createTraffic({ scene: S, world, blocked, ground, gbuffer, count
       const along = dx * fx + dz * fz, lateral = Math.abs(dx * fz - dz * fx);
       if (along > 0 && along < 7 && lateral < 1.6) target = 0;
     }
+    // pedestrians crossing in front
+    if (player.near) for (const o of player.near(v.x, v.z, 8)) {
+      const dx = o.x - v.x, dz = o.z - v.z;
+      const along = dx * fx + dz * fz, lateral = Math.abs(dx * fz - dz * fx);
+      if (along > 0 && along < 6 && lateral < 1.4) target = 0;
+    }
     const err = target - v.speed;
     const input = { throttle: err > 0 ? Math.min(1, err * 0.5) : 0, steer, brake: err < -1 ? Math.min(1, -err / 4) : 0 };
     const bounced = stepVehicle(v, input, dt, aiBlocked);
