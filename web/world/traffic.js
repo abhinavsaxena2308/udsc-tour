@@ -16,9 +16,11 @@ const SPEED = {
   tertiary: 11, tertiary_link: 9, secondary: 14, secondary_link: 10,
   primary: 14, primary_link: 10, trunk: 16, trunk_link: 10,
 };
-const SIM_RADIUS = 300;             // beyond this, vehicles freeze where they are
+// radii suit the compressed map (ground distances are half the real ones, see convert.py)
+const SIM_RADIUS = 200;             // beyond this, vehicles freeze where they are
 const NEAR_TARGET = 26;             // moving vehicles we try to keep within SIM_RADIUS
-const RECYCLE_FROM = 500;           // vehicles this far away may be moved closer, out of sight
+const RECYCLE_FROM = 320;           // vehicles this far away may be moved closer, out of sight
+const RESPAWN_RING = [110, 200];    // where recycled vehicles reappear (behind the camera)
 const CAR_COLORS = [[0xf2f2f0, 35], [0xb9bcc0, 25], [0x6b6e73, 10], [0xa31d1d, 10], [0x23468c, 8], [0x16171a, 7], [0xd8c9a8, 5]];
 
 // COLOR_0.a codes: 1 = plain, 0.75 = paint (tinted per instance), 0.5 = light (emissive at dusk)
@@ -255,6 +257,10 @@ export function createTraffic({ scene: S, world, blocked, ground, gbuffer, count
         if (hiddenFrom && ((pt.x - minDistFrom.x) * hiddenFrom.x + (pt.z - minDistFrom.z) * hiddenFrom.z) / d > -0.2) continue;
       }
       if (vehicles.some((o) => !o.parked && Math.hypot(o.x - pt.x, o.z - pt.z) < 12)) continue;
+      // the lane itself must be clear: on the compressed map some narrow lanes run right
+      // along house walls
+      const off = laneOffset(e);
+      if (blocked(pt.x + pt.tz * off, pt.z - pt.tx * off, 1.0, false)) continue;
       return { e, dir, s };
     }
     return null;
@@ -307,7 +313,7 @@ export function createTraffic({ scene: S, world, blocked, ground, gbuffer, count
   let simulated = 0;
 
   function respawnAway(v, player) {
-    const spot = randomRoadSpot(player, 140);
+    const spot = randomRoadSpot(player, RESPAWN_RING[0]);
     if (spot) placeOnRoad(v, spot.e, spot.dir, spot.s);
   }
 
@@ -356,7 +362,7 @@ export function createTraffic({ scene: S, world, blocked, ground, gbuffer, count
   }
 
   // traffic bubble: the network is ~48 km, so 80 vehicles would be spread thin. Vehicles that
-  // are far away are moved, a few at a time, to roads 160-300 m from the player behind the
+  // are far away are moved, a few at a time, to roads 110-200 m from the player behind the
   // camera, keeping about NEAR_TARGET of them around without simulating the whole city.
   let recycleT = 0;
   function recycle(player, near) {
@@ -365,7 +371,7 @@ export function createTraffic({ scene: S, world, blocked, ground, gbuffer, count
     for (const v of vehicles) {
       if (need <= 0) break;
       if (!v.ai || Math.hypot(v.x - player.x, v.z - player.z) < RECYCLE_FROM) continue;
-      const spot = randomRoadSpot(player, 160, 300, player.view);
+      const spot = randomRoadSpot(player, RESPAWN_RING[0], RESPAWN_RING[1], player.view);
       if (!spot) return;
       placeOnRoad(v, spot.e, spot.dir, spot.s);
       need--;
