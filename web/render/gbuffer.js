@@ -26,6 +26,8 @@ export const shared = {
 const WINDOW_RECT = {
   standard: [62 / 256, 56 / 256, 194 / 256, 172 / 256],
   glass: [6 / 256, 10 / 256, 250 / 256, 236 / 256],
+  arts: [0, 92 / 256, 1, 176 / 256],          // ribbon window (tools/build_map.py facade_arts)
+  library: [52 / 256, 40 / 256, 204 / 256, 206 / 256],
 };
 
 const DECL_FRAG = `

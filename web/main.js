@@ -111,6 +111,12 @@ const [S, mapGltf, treesGltf, animGltf, charGltf] = await Promise.all([
 bar.style.width = '90%';
 performance.mark('tour:assets-loaded');
 
+// which window layout each facade texture has (render/gbuffer.js WINDOW_RECT); the landmark
+// extras (buildings_arts_concrete, _stone, buildings_library_white) have none
+const WINDOWS_OF = {
+  brick: 'standard', cream: 'standard', yellow: 'standard', pink: 'standard', white: 'standard', grey: 'standard',
+  glass: 'glass', arts: 'arts', library: 'library',
+};
 const wallMeshes = [];
 mapGltf.scene.traverse((o) => {
   if (!o.isMesh) return;
@@ -127,7 +133,7 @@ mapGltf.scene.traverse((o) => {
     const style = n.startsWith('buildings_') ? n.slice('buildings_'.length) : null;
     patchMaterial(o.material, categoryForMapMesh(n), {
       id: o.geometry.attributes._bid ? 'bid' : 'none',
-      windows: style === 'glass' ? 'glass' : style && style !== 'shed' ? 'standard' : null,
+      windows: WINDOWS_OF[style] || null,
     });
   }
 });
