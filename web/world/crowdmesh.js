@@ -1,5 +1,7 @@
-// Batched skinned crowd: every character drawn by ONE InstancedMesh, with skinning done in
-// the vertex shader from a baked bone texture (one row per animation frame).
+// Batched skinned crowd: every character drawn by two InstancedMeshes (near: full detail,
+// mid: the same vertices with a meshoptimizer-simplified index), with skinning done in the
+// vertex shader from a baked bone texture (one row per animation frame).
+// Callers queue people each frame with begin(camera) / push(...) / end().
 //
 // Built at startup from the student avatar that is already loaded for the player, so the
 // crowd matches the player and adds no download:
@@ -15,6 +17,7 @@
 
 import * as THREE from 'three';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+import { MeshoptSimplifier } from 'meshoptimizer/simplifier';
 
 export const PART = { SKIN: 0, BODY: 1, TOP: 2, BOTTOM: 3, SHOES: 4, EYES: 5, HAIR: 6, HAIR_LONG: 7, BACKPACK: 8, SLING: 9 };
 export const FLAG = { BACKPACK: 1, SLING: 2, LONG_HAIR: 4 };
@@ -27,6 +30,8 @@ const KEEP = {
 const CELL = { head: [0, 0], top: [1, 0], bottom: [2, 0], shoes: [3, 0], eyes: [0, 1], body: [1, 1], white: [2, 1] };
 const CELL_OF_PART = { [PART.SKIN]: 'head', [PART.BODY]: 'body', [PART.TOP]: 'top', [PART.BOTTOM]: 'bottom', [PART.SHOES]: 'shoes', [PART.EYES]: 'eyes' };
 const FPS = { Idle: 15, Walk: 30, Run: 30 };
+const NEAR_LOD = 35;      // full detail closer than this (metres from the camera)
+const DRAW_RADIUS = 120;  // beyond this a person is a few pixels tall: not drawn
 
 /** rows into the bone texture for each clip: { start, frames, duration } */
 export function frameRow(clip, t) {
@@ -39,13 +44,14 @@ export function frameRow(clip, t) {
  * @param {THREE.Object3D} o.source  the loaded student scene (not modified)
  * @param {object} o.animGltf        anims.glb (Idle / Walk / Run on the Soldier skeleton)
  * @param {THREE.WebGLRenderer} o.renderer
- * @param {number} o.max             instance capacity
+ * @param {number} o.max             instance capacity (mid layer)
+ * @param {number} [o.maxNear]      instance capacity of the full-detail layer
  * @param {number} o.yaw             model yaw so that +z is forward (applied per instance; the
  *                                   retargeted clips set world-space bone rotations, so turning
  *                                   the clone before baking would have no effect)
  * @param {(mat: THREE.Material) => void} [o.patch]  G-buffer patch for the main material
  */
-export function createCrowdMesh({ source, animGltf, renderer, max, yaw, patch }) {
+export async function createCrowdMesh({ source, animGltf, renderer, max, maxNear = 40, yaw, patch }) {
   const root = SkeletonUtils.clone(source);
   root.updateMatrixWorld(true);
   const skins = [];
@@ -190,11 +196,9 @@ export function createCrowdMesh({ source, animGltf, renderer, max, yaw, patch })
   geo.setAttribute('aPart', new THREE.Float32BufferAttribute(PT, 1));
   geo.setAttribute('aShade', new THREE.Float32BufferAttribute(SH, 1));
   geo.setIndex(IDX);
-  const iAnim = new THREE.InstancedBufferAttribute(new Float32Array(max * 4), 4).setUsage(THREE.DynamicDrawUsage);
-  const iC1 = new THREE.InstancedBufferAttribute(new Float32Array(max * 4), 4).setUsage(THREE.DynamicDrawUsage);
-  const iC2 = new THREE.InstancedBufferAttribute(new Float32Array(max * 4), 4).setUsage(THREE.DynamicDrawUsage);
-  const iC3 = new THREE.InstancedBufferAttribute(new Float32Array(max * 4), 4).setUsage(THREE.DynamicDrawUsage);
-  geo.setAttribute('iAnim', iAnim); geo.setAttribute('iC1', iC1); geo.setAttribute('iC2', iC2); geo.setAttribute('iC3', iC3);
+  // mid LOD: same vertices, a simplified index (meshoptimizer, ~27 % of the triangles)
+  await MeshoptSimplifier.ready;
+  const [midIdx] = MeshoptSimplifier.simplify(new Uint32Array(IDX), new Float32Array(P), 3, Math.floor(IDX.length * 0.27 / 3) * 3, 0.03, []);
 
   // ---------------------------------------------------------------- baked animation
   const srcSkeleton = new THREE.Skeleton(new THREE.SkeletonHelper(animGltf.scene).bones);
@@ -330,35 +334,83 @@ export function createCrowdMesh({ source, animGltf, renderer, max, yaw, patch })
   depth.onBeforeCompile = injectVertex;
   depth.customProgramCacheKey = () => 'crowd-vat-depth';
 
-  const mesh = new THREE.InstancedMesh(geo, material, max);
-  mesh.customDepthMaterial = depth;
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  mesh.frustumCulled = false;   // the caller culls per instance and packs visible ones first
-  mesh.count = 0;
-  mesh.name = 'crowd';
-
+  // two layers share the vertex buffers and the material; each has its own index and
+  // instance buffers. near: full detail; mid: simplified, beyond NEAR_LOD metres
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), p3 = new THREE.Vector3(), s3 = new THREE.Vector3();
-  /** write instance `i`: position, heading (radians from +z toward +x), scale, frames, look */
-  function set(i, x, y, z, heading, scale, rowA, rowB, wB, look) {
+  function makeLayer(index, cap, name) {
+    const g = new THREE.InstancedBufferGeometry();
+    for (const k in geo.attributes) g.setAttribute(k, geo.attributes[k]);
+    g.setIndex(index);
+    const inst = {};
+    for (const k of ['iAnim', 'iC1', 'iC2', 'iC3']) {
+      inst[k] = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4).setUsage(THREE.DynamicDrawUsage);
+      g.setAttribute(k, inst[k]);
+    }
+    const mesh = new THREE.InstancedMesh(g, material, cap);
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.customDepthMaterial = depth;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.frustumCulled = false;   // culled per instance in push()
+    mesh.count = 0;
+    mesh.name = name;
+    return { mesh, inst, cap, n: 0, triangles: index.count / 3 };
+  }
+  const near = makeLayer(geo.index, maxNear, 'crowd-near');
+  const mid = makeLayer(new THREE.BufferAttribute(midIdx, 1), max, 'crowd-mid');
+  mid.mesh.castShadow = false;   // shadows of people 35 m+ away are a few pixels; halves the cost
+  const group = new THREE.Group();
+  group.name = 'crowd';
+  group.add(near.mesh, mid.mesh);
+
+  // ---------------------------------------------------------------- draw list
+  const frustum = new THREE.Frustum(), pv = new THREE.Matrix4(), sphere = new THREE.Sphere(new THREE.Vector3(), 1.1);
+  const cam = new THREE.Vector3();
+  /** start a frame: everything pushed after this is culled against `camera` */
+  function begin(camera) {
+    pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    frustum.setFromProjectionMatrix(pv);
+    cam.copy(camera.position);
+    near.n = mid.n = 0;
+  }
+  /**
+   * queue one person: position on the ground, heading (radians from +z toward +x), scale,
+   * two frame rows + blend weight, look. Returns false if culled or the layers are full.
+   */
+  function push(x, y, z, heading, scale, rowA, rowB, wB, look, maxDist = DRAW_RADIUS) {
+    const d = Math.hypot(x - cam.x, z - cam.z);
+    if (d > maxDist) return false;
+    sphere.center.set(x, y + 0.9, z);
+    if (!frustum.intersectsSphere(sphere)) return false;
+    let L = d < NEAR_LOD ? near : mid;
+    if (L.n >= L.cap) L = L === near ? mid : null;
+    if (!L || L.n >= L.cap) return false;
+    const i = L.n++;
     q.setFromAxisAngle(up, heading + yaw);
     m4.compose(p3.set(x, y - footLift * scale, z), q, s3.set(scale, scale, scale));
-    mesh.setMatrixAt(i, m4);
+    L.mesh.setMatrixAt(i, m4);
+    const { iAnim, iC1, iC2, iC3 } = L.inst;
     iAnim.setXYZW(i, rowA, rowB, wB, look.flags);
     iC1.setXYZW(i, look.top[0], look.top[1], look.top[2], look.skin);
     iC2.setXYZW(i, look.bottom[0], look.bottom[1], look.bottom[2], look.hair);
     iC3.setXYZW(i, look.shoes[0], look.shoes[1], look.shoes[2], look.bag);
+    return true;
   }
-  function commit(count) {
-    mesh.count = count;
-    mesh.instanceMatrix.needsUpdate = true;
-    for (const a of [iAnim, iC1, iC2, iC3]) { a.needsUpdate = true; a.clearUpdateRanges(); a.addUpdateRange(0, count * 4); }
-    mesh.instanceMatrix.clearUpdateRanges(); mesh.instanceMatrix.addUpdateRange(0, count * 16);
+  /** upload what was pushed since begin() */
+  function end() {
+    for (const L of [near, mid]) {
+      const n = L.n;
+      L.mesh.count = n;
+      L.mesh.instanceMatrix.needsUpdate = true;
+      L.mesh.instanceMatrix.clearUpdateRanges(); L.mesh.instanceMatrix.addUpdateRange(0, n * 16);
+      for (const k in L.inst) { const a = L.inst[k]; a.needsUpdate = true; a.clearUpdateRanges(); a.addUpdateRange(0, n * 4); }
+    }
   }
 
   return {
-    mesh, clips, set, commit, skinFix, footLift,
-    triangles: IDX.length / 3,
+    mesh: group, clips, begin, push, end, skinFix, footLift,
+    triangles: { near: near.triangles, mid: mid.triangles },
+    get drawn() { return { near: near.n, mid: mid.n }; },
     dispose() { geo.dispose(); material.dispose(); depth.dispose(); atlas.dispose(); vat.dispose(); },
   };
 }
