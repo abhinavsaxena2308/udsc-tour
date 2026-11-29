@@ -2,7 +2,7 @@
 
 Order from the brief: 1 traffic → 2 pedestrians → 3 shop crowds → 4 birds → 5 animals.
 **Done so far: item 1 (traffic, placeholder car models), item 2 (pedestrians, one base
-avatar) and item 3 (shop crowds).** Items 4–5 are not started.
+avatar), item 3 (shop crowds) and item 4 (birds).** Item 5 is not started.
 
 ## Item 1 — Traffic
 
@@ -197,7 +197,48 @@ noon / evening), full size in `shop-{morning,noon,evening}-{off,on}.png`; `shop-
 4. **Fewer than 3–8 per POI where shops are packed together** (thinned ×0.35–1), or there
    would be ~400 people in a few lanes.
 
-## Items 4–5 — not started
+## Item 4 — Birds
 
-Birds and animals need models; the no-login route is to build simple ones in code, or
-download CC0 packs, each confirmed with licence and size and recorded in `data/ASSETS.md`.
+No download, no login: the bird is generated in code (~207 triangles: ellipsoid body and
+head, flat wings, tail and beak), so `data/ASSETS.md` still has no rows.
+
+### What shipped
+
+| Piece | Where |
+|---|---|
+| One `InstancedMesh` for every bird; wings flap in the vertex shader (per-instance phase, rate, amplitude, fold), the head pitches down for pecking; per-instance colour (pigeon greys, crow black) | `web/world/birds.js` |
+| **Pigeon flocks** (7 flocks, 15–28 birds): closed Catmull-Rom loops over the campus, the market and the largest greens, sampled every ~4 m. Each sample's altitude clears every roof within 18 m by 7 m+ (min 16 m), so no loop passes through a building. Birds trail the leader point with a slow wobble, bank into turns, glide now and then | `birds.js` |
+| **Crows** (59): 2–4 on parapet edges (y = building height) of campus / near-green buildings, or one on a rooftop water tank (tank tops read from the map's `water_tanks` mesh). They glance around; when the player comes within ~9 m they fly a curved path to another free perch 20–250 m away, or loop out and back if none is free | `birds.js`, `main.js` |
+| **Ground pigeons** (14 groups, 6–12 each): on open ground off the carriageway, near greens and food POIs; peck (head bobs) and shuffle. The player within 5 m or a vehicle within 4.5 m sends them up to circle; they land on their own spots once it is clear | `birds.js` |
+| Not inked by the outline pass (G-buffer category `veg`), no shadows | `main.js` |
+| `?life=0` → no birds | `main.js` |
+
+### Numbers
+
+| | |
+|---|---|
+| Birds | 332: 148 in flocks, 59 crows (82 perches), 125 on the ground |
+| Draw calls | **+1** (81 → 82) |
+| Triangles | 207 per bird; +3,312 in a campus view with 9–16 birds drawn |
+| CPU per frame | 0.02–0.09 ms (flocks and groups beyond 450 m are frozen) |
+| Wire bytes | `birds.js` ≈ 9 KB gzip |
+| Flight through buildings | flocks 0 / 1,523 samples; crow flights 0 / 5,591 samples (19 take-offs, 18 landed in the test) |
+
+Screenshots: `birds-off-on.png` (ground pigeons on a campus lawn, birds hidden vs shown,
+morning / noon / evening); `birds-kinds.png` (ground pigeons, a scattered group, crows on a
+parapet, a flock overhead), full size in `bird-*.png`.
+
+### Deviations, and why
+
+1. **CPU, not GPU ping-pong.** 332 birds cost < 0.1 ms on the CPU; a GPU simulation would
+   add a render target and a pass for no measurable gain.
+2. **Low-poly generated birds**, not rigged models (no account for Sketchfab). They match the
+   low-poly trees; up close they read as simple shapes.
+3. **No 2-triangle billboards for distant birds**: at 207 triangles the whole flock costs
+   less than one pedestrian.
+4. **Crows don't perch on wires**: there are no wires in the map.
+
+## Item 5 — not started
+
+Animals need models; the no-login route is to build simple ones in code (as for the birds),
+or download CC0 packs, each confirmed with licence and size and recorded in `data/ASSETS.md`.
