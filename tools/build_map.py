@@ -154,6 +154,76 @@ for i, (k, (wall, trim, brick, glass)) in enumerate(STYLES.items()):
     img = facade("facade_" + k, wall, trim, brick, glass, seed=i)
     WALL_MAT[k] = mat("wall_" + k, wall, 0.85 if not glass else 0.35, img)
 WALL_MAT["shed"] = mat("wall_shed", (0.62, 0.70, 0.66), 0.6)
+
+
+# ------------------------------------------------------------------ landmark buildings
+# Two campus buildings are modelled after reference photos rather than the generic style:
+#   Arts Block (Faculty of Arts, South Campus): brutalist fair-faced grey concrete, a
+#     recessed ribbon window on every floor under a deep concrete sunshade, and rough
+#     stone-clad stair towers rising above the roof at the corners
+#   Library Building: off-white concrete with tall windows between vertical fins, and an
+#     entrance canopy on round columns
+# Photos were used only as reference; every texture here is generated.
+LANDMARKS = {227977216: "arts", 227931116: "library"}
+
+
+def facade_arts(name, seed):
+    n = 256
+    rng = np.random.default_rng(seed)
+    base = np.array([0.55, 0.54, 0.51], dtype=np.float32)
+    a = np.empty((n, n, 3), dtype=np.float32)
+    a[:] = base
+    a *= (1 + rng.normal(0, 0.035, (n, n, 1))).astype(np.float32)          # concrete grain
+    for y in range(0, n, 16):                                              # board marks
+        a[y, :] *= 0.9
+    a *= rng.uniform(0.9, 1.0, (1, n, 1)).astype(np.float32)               # weathering streaks
+    # recessed ribbon window: deep shadow at the top of the recess, dark glass, mullions
+    a[76:92, :] = base * 0.38
+    g = np.linspace(0.8, 1.15, 176 - 92, dtype=np.float32)[:, None, None]
+    a[92:176, :] = np.array([0.09, 0.12, 0.15]) * g
+    for x in range(0, n, 64):
+        a[92:176, x:x + 5] = base * 0.55
+    a[176:182, :] = base * 0.7                                             # sill shadow
+    a[n - 14:n, :] = base * 1.12                                           # slab edge
+    return save_image(name, a)
+
+
+def facade_library(name, seed):
+    n = 256
+    rng = np.random.default_rng(seed)
+    base = np.array([0.84, 0.83, 0.79], dtype=np.float32)
+    a = np.empty((n, n, 3), dtype=np.float32)
+    a[:] = base
+    a *= (1 + rng.normal(0, 0.015, (n, n, 1))).astype(np.float32)
+    a *= rng.uniform(0.95, 1.0, (1, n, 1)).astype(np.float32)
+    x0, x1, y0, y1 = 52, 204, 40, 206                                      # tall window
+    a[y0 - 5:y1 + 5, x0 - 5:x1 + 5] = base * 0.78                          # frame / reveal
+    g = np.linspace(1.15, 0.75, y1 - y0, dtype=np.float32)[:, None, None]
+    a[y0:y1, x0:x1] = np.array([0.14, 0.20, 0.25]) * g
+    a[y0:y1, (x0 + x1) // 2 - 2:(x0 + x1) // 2 + 2] = base * 0.8
+    a[y0 + 60:y0 + 64, x0:x1] = base * 0.8                                 # transom
+    a[n - 16:n - 14, :] = base * 0.72                                      # slab line
+    return save_image(name, a)
+
+
+def stone_tex(name, seed):
+    n = 256
+    rng = np.random.default_rng(seed)
+    a = np.empty((n, n, 3), dtype=np.float32)
+    a[:] = (0.50, 0.49, 0.46)
+    blot = np.kron(rng.normal(0, 1, (32, 32)), np.ones((8, 8))).astype(np.float32)
+    a *= (1 + 0.08 * blot)[..., None]
+    a *= (1 + rng.normal(0, 0.12, (n, n, 1))).astype(np.float32)          # rough aggregate
+    chips = rng.random((n, n)) > 0.97
+    a[chips] *= 1.5
+    return save_image(name, a)
+
+
+WALL_MAT["arts"] = mat("wall_arts", (0.55, 0.54, 0.51), 0.95, facade_arts("facade_arts", 21))
+WALL_MAT["library"] = mat("wall_library", (0.84, 0.83, 0.79), 0.85, facade_library("facade_library", 22))
+M_CONCRETE = mat("concrete", (0.58, 0.57, 0.54), 0.95)
+M_STONE = mat("stone_cladding", (0.50, 0.49, 0.46), 1.0, stone_tex("stone_cladding", 23))
+M_WHITE_CONCRETE = mat("white_concrete", (0.86, 0.85, 0.81), 0.85)
 M_ROOF = mat("roof", (0.60, 0.59, 0.57), 0.95)
 M_ROOF_BRICK = mat("roof_campus", (0.55, 0.47, 0.42), 0.95)
 M_PARAPET = mat("parapet", (0.80, 0.77, 0.70), 0.9)
@@ -375,6 +445,108 @@ for wl in S["walls"]:
 bw.obj("boundary_walls", M_PARAPET_BRICK)
 
 # ------------------------------------------------------------------ buildings
+ext_concrete, ext_stone, ext_white = Builder(), Builder(), Builder()
+
+
+def box(b, cx, cy, z0, z1, ux, uy, hu, hv, bid=0, uv_scale=None):
+    """Box centred on (cx, cy): half-extent hu along unit (ux, uy), hv across it."""
+    vx, vy = -uy, ux
+    c = [(cx - ux * hu - vx * hv, cy - uy * hu - vy * hv), (cx + ux * hu - vx * hv, cy + uy * hu - vy * hv),
+         (cx + ux * hu + vx * hv, cy + uy * hu + vy * hv), (cx - ux * hu + vx * hv, cy - uy * hu + vy * hv)]
+    for i in range(4):
+        p, q = c[i], c[(i + 1) % 4]
+        L = math.hypot(q[0] - p[0], q[1] - p[1])
+        uvs = None if uv_scale is None else [(0, 0), (L / uv_scale, 0), (L / uv_scale, (z1 - z0) / uv_scale), (0, (z1 - z0) / uv_scale)]
+        b.face([(p[0], p[1], z0), (q[0], q[1], z0), (q[0], q[1], z1), (p[0], p[1], z1)], uvs, bid)
+    top_uv = None if uv_scale is None else [(0, 0), (2 * hu / uv_scale, 0), (2 * hu / uv_scale, 2 * hv / uv_scale), (0, 2 * hv / uv_scale)]
+    b.face([(x, y, z1) for x, y in c], top_uv, bid)
+    b.face([(x, y, z0) for x, y in reversed(c)], top_uv, bid)
+
+
+def edge_frame(a, c):
+    L = math.hypot(c[0] - a[0], c[1] - a[1])
+    ux, uy = (c[0] - a[0]) / L, (c[1] - a[1]) / L
+    return L, ux, uy, uy, -ux          # length, along, outward normal (pts are CCW)
+
+
+def arts_extras(pts, lv, hw, h, bid):
+    # a deep sunshade slab over each floor's ribbon window, all round the building
+    zs = [k * hw / lv + hw / lv * (1 - 84 / 256) for k in range(lv)]
+    for i in range(len(pts)):
+        a, c = pts[i], pts[(i + 1) % len(pts)]
+        L, ux, uy, nx, ny = edge_frame(a, c)
+        if L < 1.5:
+            continue
+        mx, my = (a[0] + c[0]) / 2 + nx * 0.5, (a[1] + c[1]) / 2 + ny * 0.5
+        for z in zs:
+            box(ext_concrete, mx, my, z, z + 0.28, ux, uy, L / 2 + 0.5, 0.5, bid)
+    # stone-clad stair towers at convex corners with long sides, spread apart
+    cands = []
+    for i in range(len(pts)):
+        p0, p1, p2 = pts[i - 1], pts[i], pts[(i + 1) % len(pts)]
+        l0 = math.hypot(p1[0] - p0[0], p1[1] - p0[1])
+        l1 = math.hypot(p2[0] - p1[0], p2[1] - p1[1])
+        cross = (p1[0] - p0[0]) * (p2[1] - p1[1]) - (p1[1] - p0[1]) * (p2[0] - p1[0])
+        if cross > 0 and l0 > 5 and l1 > 5:
+            cands.append((min(l0, l1), i))
+    cands.sort(reverse=True)
+    chosen = []
+    for _, i in cands:
+        if all(math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1]) > 25 for j in chosen):
+            chosen.append(i)
+        if len(chosen) == 4:
+            break
+    for i in chosen:
+        p0, p1, p2 = pts[i - 1], pts[i], pts[(i + 1) % len(pts)]
+        L, ux, uy, nx, ny = edge_frame(p1, p2)
+        l0 = max(1e-6, math.hypot(p0[0] - p1[0], p0[1] - p1[1]))
+        bx, by = (p0[0] - p1[0]) / l0 + ux, (p0[1] - p1[1]) / l0 + uy   # into the building
+        bl = math.hypot(bx, by) or 1
+        cx, cy = p1[0] + bx / bl * 1.6, p1[1] + by / bl * 1.6
+        box(ext_stone, cx, cy, 0, h + 3.2, ux, uy, 2.4, 2.4, bid, uv_scale=2.0)
+        box(ext_concrete, cx, cy, h + 3.2, h + 3.5, ux, uy, 2.6, 2.6, bid)
+
+
+def library_extras(pts, lv, hw, h, bid):
+    # vertical fins at every bay division, and an entrance canopy on round columns
+    def elen(i):
+        return math.hypot(pts[(i + 1) % len(pts)][0] - pts[i][0], pts[(i + 1) % len(pts)][1] - pts[i][1])
+    longest = max(range(len(pts)), key=elen)
+    for i in range(len(pts)):
+        a, c = pts[i], pts[(i + 1) % len(pts)]
+        L, ux, uy, nx, ny = edge_frame(a, c)
+        if L < 1.5:
+            continue
+        bays = max(1, round(L / FLOOR))
+        for k in range(bays + 1):
+            t = k * L / bays
+            box(ext_white, a[0] + ux * t + nx * 0.3, a[1] + uy * t + ny * 0.3, 0, hw, ux, uy, 0.1, 0.3, bid)
+        if i == longest:
+            mx, my = (a[0] + c[0]) / 2, (a[1] + c[1]) / 2
+            hu, depth = min(6.0, L / 2 - 1), 5.0
+            ccx, ccy = mx + nx * depth / 2, my + ny * depth / 2
+            # slab tilted up toward its outer edge, as in the photos
+            v = []
+            for su, sd, zz in ((-1, -1, 3.6), (1, -1, 3.6), (1, 1, 4.2), (-1, 1, 4.2)):
+                v.append((ccx + ux * hu * su + nx * depth / 2 * sd, ccy + uy * hu * su + ny * depth / 2 * sd, zz))
+            v.reverse()   # the normal points right of the edge, so this order was clockwise
+            ext_white.face([(x, y, z) for x, y, z in reversed(v)], bid=bid)          # underside
+            ext_white.face([(x, y, z + 0.3) for x, y, z in v], bid=bid)              # top
+            for k in range(4):
+                p, q = v[k], v[(k + 1) % 4]
+                ext_white.face([p, q, (q[0], q[1], q[2] + 0.3), (p[0], p[1], p[2] + 0.3)], bid=bid)
+            for su in (-1, 1):
+                x0 = ccx + ux * (hu - 0.7) * su + nx * (depth / 2 - 0.7)
+                y0 = ccy + uy * (hu - 0.7) * su + ny * (depth / 2 - 0.7)
+                ring = [(x0 + 0.25 * math.cos(2 * math.pi * j / 12), y0 + 0.25 * math.sin(2 * math.pi * j / 12)) for j in range(12)]
+                for j in range(12):
+                    p, q = ring[j], ring[(j + 1) % 12]
+                    ext_white.face([(p[0], p[1], 0), (q[0], q[1], 0), (q[0], q[1], 4.1), (p[0], p[1], 4.1)], bid=bid)
+            # two low entrance steps under the canopy
+            for off, z in ((depth * 0.75, 0.15), (depth * 0.4, 0.3)):
+                box(ext_white, mx + nx * off / 2, my + ny * off / 2, 0, z, ux, uy, hu - 1.2, off / 2, bid)
+
+
 walls = {k: Builder() for k in WALL_MAT}
 roofs, roofs_c, paras, paras_c, tanks = Builder(), Builder(), Builder(), Builder(), Builder()
 for bi, bd in enumerate(S["buildings"]):
@@ -383,6 +555,7 @@ for bi, bd in enumerate(S["buildings"]):
     if poly_area(pts) < 0:
         pts = pts[::-1]
     lv, h, style = bd["levels"], bd["h"], bd["style"]
+    style = LANDMARKS.get(bd["id"], style)
     hw = min(h, lv * FLOOR)
     wb = walls[style]
     brick = style == "brick"
@@ -398,6 +571,10 @@ for bi, bd in enumerate(S["buildings"]):
             (paras_c if brick else paras).face(
                 [(a[0], a[1], hw), (c[0], c[1], hw), (c[0], c[1], h), (a[0], a[1], h)], bid=bid)
     (roofs_c if brick else roofs).face([(p[0], p[1], h - 0.25) for p in pts], bid=bid)
+    if style == "arts":
+        arts_extras(pts, lv, hw, h, bid)
+    elif style == "library":
+        library_extras(pts, lv, hw, h, bid)
     # the famous black rooftop water tank
     rnd = random.Random(bd["id"])
     if style not in ("shed", "glass") and rnd.random() < 0.55:
@@ -417,6 +594,9 @@ roofs_c.obj("roofs_campus", M_ROOF_BRICK)
 paras.obj("parapets", M_PARAPET)
 paras_c.obj("parapets_campus", M_PARAPET_BRICK)
 tanks.obj("water_tanks", M_TANK)
+ext_concrete.obj("buildings_arts_concrete", M_CONCRETE)
+ext_stone.obj("buildings_arts_stone", M_STONE, with_uv=True)
+ext_white.obj("buildings_library_white", M_WHITE_CONCRETE)
 
 
 # ------------------------------------------------------------------ vegetation prototypes
