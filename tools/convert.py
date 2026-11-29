@@ -15,9 +15,17 @@ MY = 111320.0
 MX = 111320.0 * math.cos(math.radians(LAT0))
 random.seed(7)
 
+# The real campus takes too long to walk, so ground distances are compressed: every x/y is
+# multiplied by HS (relative distances between places stay the same). Heights, people,
+# vehicles and trees keep their real size. Roads shrink by the same factor (RS): wider roads
+# ran into the buildings that line them (OSM buildings sit right at the kerb), so narrow
+# colony lanes now fit one car each way with little room to spare.
+HS = 0.5
+RS = 0.5
+
 
 def xy(lat, lon):
-    return ((lon - LON0) * MX, (lat - LAT0) * MY)
+    return ((lon - LON0) * MX * HS, (lat - LAT0) * MY * HS)
 
 
 BX0, BY0 = xy(S, W)
@@ -135,7 +143,7 @@ def add_building(eid, t, pts):
     c = centroid(pts)
     if not inb(c):
         return
-    a = abs(area(pts))
+    a = abs(area(pts)) / (HS * HS)   # real footprint area, for the size rules below
     if a < 6:
         return
     rnd = random.Random(eid)
@@ -238,6 +246,7 @@ for e in els:
                 w = max(w, lanes * 3.4)
         except ValueError:
             pass
+        w = round(max(1.2, w * RS), 2)
         # one-way traffic (OSM oneway=yes/-1, roundabouts are implied one-way); traffic.js reads it
         ow = t.get("oneway")
         oneway = 1 if ow in ("yes", "true", "1") or t.get("junction") == "roundabout" else -1 if ow == "-1" else 0
@@ -301,7 +310,7 @@ for b in buildings:
 # de-duplicate POIs with the same name close together
 seen, upois = [], []
 for p in pois:
-    if any(q["name"] == p["name"] and math.hypot(q["x"] - p["x"], q["y"] - p["y"]) < 120 for q in seen):
+    if any(q["name"] == p["name"] and math.hypot(q["x"] - p["x"], q["y"] - p["y"]) < 120 * HS for q in seen):
         continue
     seen.append(p)
     upois.append(p)
@@ -465,14 +474,29 @@ if os.path.exists(REAL):
     # real tree positions + heights (satellite canopy-height map, see tools/trees.py)
     real = json.load(open(REAL))
     TOP = {0: 7.2, 1: 9.4, 2: 7.4}   # height of each tree prototype at scale 1
-    for x, y, hh in real["trees"]:
-        if not free(x, y, 0.6, -0.5):
+    # positions are real metres: compress them like everything else. Trees keep their real
+    # size, so with distances halved they would stand 4x as dense; keep the tallest ones and
+    # drop any tree closer than a canopy's width to one already kept
+    spaced = {}
+    def room(x, y, gap):
+        k = (int(x // gap), int(y // gap))
+        for i in (-1, 0, 1):
+            for j in (-1, 0, 1):
+                for q in spaced.get((k[0] + i, k[1] + j, gap), []):
+                    if math.hypot(q[0] - x, q[1] - y) < gap:
+                        return False
+        spaced.setdefault((k[0], k[1], gap), []).append((x, y))
+        return True
+    for x, y, hh in sorted(real["trees"], key=lambda t: -t[2]):
+        x, y = round(x * HS, 1), round(y * HS, 1)
+        if not free(x, y, 0.6, -0.5) or not room(x, y, 4.0):
             continue
         rnd = random.Random(int(x * 10) * 100003 + int(y * 10))
         kind = 2 if hh >= 13 else (1 if hh < 8 and rnd.random() < 0.35 else 0)
         trees.append([x, y, round(max(0.45, hh / TOP[kind]), 2), kind])
     for x, y, hh in real["bushes"]:
-        if free(x, y, 0.5, 0.3):
+        x, y = round(x * HS, 1), round(y * HS, 1)
+        if free(x, y, 0.5, 0.3) and room(x, y, 2.2):
             bushes.append([x, y, round(0.6 + hh * 0.3, 2)])
     print("vegetation: real canopy data")
 else:
