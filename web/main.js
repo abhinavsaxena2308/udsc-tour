@@ -14,6 +14,8 @@ import { flattenMaterials, softenNormals, createSkyEnvironment } from './render/
 import { createLabels } from './ui/labels.js';
 import { createTraffic } from './world/traffic.js';
 import { stepVehicle, keyboardInput } from './world/vehicle.js';
+import { createCrowdMesh } from './world/crowdmesh.js';
+import { createPedestrians } from './world/pedestrians.js';
 
 // World axes: x = east, y = up, z = south (scene.json "y" north -> z = -y)
 const GROUND = 0.28;
@@ -197,8 +199,19 @@ function freeSpot(x, z, r = 1.6) {
   return [x, z];
 }
 
+// ---------------------------------------------------------------- crowd mesh (web/world/crowdmesh.js)
+// built from the untouched student avatar, before the player's copy is repainted below.
+// 64 agents left only ~25 in view on the open campus lawns, so the crowd is 100 (one draw
+// call either way; people beyond 120 m are not drawn)
+const PED_COUNT = 100;
+const crowd = LIFE ? createCrowdMesh({
+  source: charGltf.scene, animGltf, renderer, max: PED_COUNT, yaw: CHAR_YAW,
+  patch: POST ? (m) => patchMaterial(m, CATEGORY.actor, { id: 'instance', idOffset: 100 }) : null,
+}) : null;
+performance.mark('tour:crowd');
+
 // ---------------------------------------------------------------- character
-const box = (w, h, d, color, x = 0, y = 0, z = 0) => {
+const box =(w, h, d, color, x = 0, y = 0, z = 0) => {
   const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial({ color, roughness: 0.85 }));
   m.position.set(x, y, z);
   m.castShadow = true;
@@ -354,6 +367,10 @@ const traffic = createTraffic({
   counts: LIFE ? { moving: 80, parkedCars: 46, parkedAutos: 8 } : { moving: 0, parkedCars: 0, parkedAutos: 15 },
 });
 const autos = traffic.vehicles;
+
+// ---------------------------------------------------------------- pedestrians (web/world/pedestrians.js)
+const peds = crowd ? createPedestrians({ scene: S, crowd, blocked, ground: PATH_Y, rand: rng(11), count: PED_COUNT }) : null;
+if (peds) scene.add(peds.mesh);
 
 function teleport(x, z) {
   if (mode === 'drive') exitAuto();
@@ -555,7 +572,9 @@ function frame(now) {
   updateCamera();
   veg.update(dt, camera.position, sun, hemi);
   camera.getWorldDirection(camFwd);
-  traffic.update(dt, { x: player.x, z: player.z, onFoot: mode === 'foot', view: { x: camFwd.x, z: camFwd.z } });
+  const who = { x: player.x, z: player.z, onFoot: mode === 'foot', view: { x: camFwd.x, z: camFwd.z }, near: peds ? peds.near : null };
+  if (peds) peds.update(dt, who, camera);
+  traffic.update(dt, who);
   updateHud(dt);
   if (started) audio.update(dt, {
     x: player.x, z: player.z, mode, speed: player.speed, grounded: player.y === 0,
@@ -656,5 +675,5 @@ function capture(view) {
   person.visible = mode === 'foot';
   return url;
 }
-window.__tour = { traffic, life: LIFE, labels, startup: startupTimes, audio, veg, body, player, cam, autos, places, teleport, blocked, keys, renderer, scene, camera, capture, post, tod, shared: gbShared, tier: POST ? TIER : 'off', get mode() { return mode; } };
+window.__tour = { traffic, peds, crowd, life: LIFE, labels, startup: startupTimes, audio, veg, body, player, cam, autos, places, teleport, blocked, keys, renderer, scene, camera, capture, post, tod, shared: gbShared, tier: POST ? TIER : 'off', get mode() { return mode; } };
 requestAnimationFrame(frame);
