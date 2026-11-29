@@ -17,6 +17,7 @@ import { stepVehicle, keyboardInput } from './world/vehicle.js';
 import { createCrowdMesh } from './world/crowdmesh.js';
 import { createPedestrians } from './world/pedestrians.js';
 import { createShopCrowds } from './world/crowds.js';
+import { createBirds } from './world/birds.js';
 
 // World axes: x = east, y = up, z = south (scene.json "y" north -> z = -y)
 const GROUND = 0.28;
@@ -374,6 +375,14 @@ const shops = crowd ? createShopCrowds({ scene: S, crowd, blocked, ground: PATH_
 const peds = crowd ? createPedestrians({ scene: S, crowd, blocked, ground: PATH_Y, rand: rng(11), count: PED_COUNT, statics: shops.people }) : null;
 if (crowd) scene.add(crowd.mesh);
 
+// ---------------------------------------------------------------- birds (web/world/birds.js)
+// pigeon flocks, perched crows, ground pigeons: one instanced mesh; not inked by the outline pass
+const birds = LIFE ? createBirds({
+  scene: S, tanks: mapGltf.scene.getObjectByName('water_tanks'), blocked, ground: PATH_Y, rand: rng(17),
+  patch: POST ? (m) => patchMaterial(m, CATEGORY.veg) : null,
+}) : null;
+if (birds) scene.add(birds.mesh);
+
 function teleport(x, z) {
   if (mode === 'drive') exitAuto();
   [player.x, player.z] = freeSpot(x, z, 1.2);
@@ -581,6 +590,10 @@ function frame(now) {
     shops.update(dt);
     crowd.end();
   }
+  if (birds) {
+    birds.update(dt, { x: player.x, z: player.z, y: PATH_Y + player.y }, traffic.vehicles);
+    birds.draw(camera);
+  }
   traffic.update(dt, who);
   updateHud(dt);
   if (started) audio.update(dt, {
@@ -682,5 +695,5 @@ function capture(view) {
   person.visible = mode === 'foot';
   return url;
 }
-window.__tour = { traffic, peds, shops, crowd, life: LIFE, labels, startup: startupTimes, audio, veg, body, player, cam, autos, places, teleport, blocked, keys, renderer, scene, camera, capture, post, tod, shared: gbShared, tier: POST ? TIER : 'off', get mode() { return mode; } };
+window.__tour = { traffic, peds, shops, crowd, birds, life: LIFE, labels, startup: startupTimes, audio, veg, body, player, cam, autos, places, teleport, blocked, keys, renderer, scene, camera, capture, post, tod, shared: gbShared, tier: POST ? TIER : 'off', get mode() { return mode; } };
 requestAnimationFrame(frame);
