@@ -17,6 +17,7 @@ import { stepVehicle, keyboardInput } from './world/vehicle.js';
 
 // World axes: x = east, y = up, z = south (scene.json "y" north -> z = -y)
 const GROUND = 0.28;
+const PATH_Y = 0.22;   // top of the road / path meshes, where feet should rest
 const HIDE_PARTS = ['Wolf3D_Headwear', 'Wolf3D_Beard'];   // the avatar ships with a fedora and moustache
 // the avatar's suit is repainted as everyday clothes: hoodie, jeans, white sneakers
 const RECOLOR = { Wolf3D_Outfit_Top: 0x2f7d6d, Wolf3D_Outfit_Bottom: 0x2a4a7b, Wolf3D_Outfit_Footwear: 0xe8e8e8 };
@@ -261,6 +262,18 @@ for (const name of ['Idle', 'Walk', 'Run']) {
   anim[name] = mixer.clipAction(clip);
   anim[name].play();
   anim[name].setEffectiveWeight(name === 'Idle' ? 1 : 0);
+}
+// the retargeted hips leave the soles ~0.1 m above the origin; measure the feet once in the
+// Idle pose and lower the body so they touch the path surface (paths sit at y = 0.22)
+{
+  mixer.update(0);
+  person.updateMatrixWorld(true);
+  const feet = body.getObjectByName('Wolf3D_Outfit_Footwear');
+  const v = new THREE.Vector3();
+  let minY = Infinity;
+  const pos = feet.geometry.attributes.position;
+  for (let i = 0; i < pos.count; i += 3) { feet.getVertexPosition(i, v); feet.localToWorld(v); minY = Math.min(minY, v.y - person.position.y); }
+  if (isFinite(minY)) body.position.y = PATH_Y - GROUND - minY;
 }
 const WALK_SPEED = 2.0, RUN_SPEED = 6.5;
 function animate(speed, dt) {
