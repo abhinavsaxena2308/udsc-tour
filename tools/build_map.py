@@ -164,7 +164,10 @@ WALL_MAT["shed"] = mat("wall_shed", (0.62, 0.70, 0.66), 0.6)
 #   Library Building: off-white concrete with tall windows between vertical fins, and an
 #     entrance canopy on round columns
 # Photos were used only as reference; every texture here is generated.
-LANDMARKS = {227977216: "arts", 227931116: "library"}
+#   UDSC Cafeteria: buff plaster, two storeys of punched windows under slab bands; its
+#     longest curved wall is double-height glazing between plaster piers with blue-grey
+#     stone-tile bays, under a deep cantilevered cornice propped by a raking strut
+LANDMARKS = {227977216: "arts", 227931116: "library", 6314366: "cafe"}
 
 
 def facade_arts(name, seed):
@@ -219,6 +222,54 @@ def stone_tex(name, seed):
     return save_image(name, a)
 
 
+def facade_cafe(name, seed):
+    n = 256
+    rng = np.random.default_rng(seed)
+    base = np.array([0.86, 0.76, 0.58], dtype=np.float32)                  # buff plaster
+    a = np.empty((n, n, 3), dtype=np.float32)
+    a[:] = base
+    a *= (1 + rng.normal(0, 0.02, (n, n, 1))).astype(np.float32)
+    a *= rng.uniform(0.93, 1.0, (1, n, 1)).astype(np.float32)
+    x0, x1, y0, y1 = 70, 186, 70, 176                                      # punched window
+    a[y0 - 4:y1 + 4, x0 - 4:x1 + 4] = base * 0.8
+    g = np.linspace(1.15, 0.75, y1 - y0, dtype=np.float32)[:, None, None]
+    a[y0:y1, x0:x1] = np.array([0.13, 0.18, 0.22]) * g
+    a[y0:y1, (x0 + x1) // 2 - 2:(x0 + x1) // 2 + 2] = base * 0.85
+    a[48:62, 40:216] = base * 0.7                                          # chajja shadow
+    a[40:48, 40:216] = base * 1.08                                         # chajja
+    a[n - 18:n, :] = base * 1.06                                           # slab band
+    a[n - 19:n - 18, :] = base * 0.75
+    return save_image(name, a)
+
+
+def facade_cafe_glass(name, seed):
+    """Two bays per repeat: a glazed bay and a blue-grey stone-tile bay, each framed by
+    plaster piers; one repeat is the full double height."""
+    n = 256
+    rng = np.random.default_rng(seed)
+    base = np.array([0.86, 0.76, 0.58], dtype=np.float32)
+    a = np.empty((n, n, 3), dtype=np.float32)
+    a[:] = base
+    # glazing, left half
+    g = np.linspace(1.2, 0.7, n - 24, dtype=np.float32)[:, None, None]
+    a[12:n - 12, 14:114] = np.array([0.12, 0.17, 0.22]) * g
+    for y in range(12, n - 12, 42):
+        a[y:y + 3, 14:114] = base * 0.7                                    # transoms
+    # stone tiles, right half: small blue-grey squares with a light joint
+    for ty in range(12, n - 12, 12):
+        for tx in range(142, 242, 12):
+            a[ty:ty + 11, tx:tx + 11] = np.array([0.34, 0.38, 0.44]) * (1 + rng.uniform(-0.12, 0.12))
+    a[:, 0:14] = base * 0.95
+    a[:, 114:142] = base
+    a[:, 242:] = base * 0.95
+    return save_image(name, a)
+
+
+WALL_MAT["cafe"] = mat("wall_cafe", (0.86, 0.76, 0.58), 0.9, facade_cafe("facade_cafe", 24))
+WALL_MAT["cafe_glass"] = mat("wall_cafe_glass", (0.70, 0.66, 0.58), 0.6, facade_cafe_glass("facade_cafe_glass", 25))
+M_BUFF = mat("buff_plaster", (0.86, 0.76, 0.58), 0.9)
+M_SIGN = mat("sign_green", (0.08, 0.42, 0.30), 0.6)
+M_DARK_GLASS = mat("dark_glass", (0.08, 0.10, 0.12), 0.25)
 WALL_MAT["arts"] = mat("wall_arts", (0.55, 0.54, 0.51), 0.95, facade_arts("facade_arts", 21))
 WALL_MAT["library"] = mat("wall_library", (0.84, 0.83, 0.79), 0.85, facade_library("facade_library", 22))
 M_CONCRETE = mat("concrete", (0.58, 0.57, 0.54), 0.95)
@@ -547,6 +598,115 @@ def library_extras(pts, lv, hw, h, bid):
                 box(ext_white, mx + nx * off / 2, my + ny * off / 2, 0, z, ux, uy, hu - 1.2, off / 2, bid)
 
 
+ext_buff, ext_sign, ext_dark = Builder(), Builder(), Builder()
+
+
+def curved_run(pts):
+    """Edge indices of the longest run of short edges that turn gently (a curved wall)."""
+    n = len(pts)
+    def heading(i):
+        a, c = pts[i], pts[(i + 1) % n]
+        return math.atan2(c[1] - a[1], c[0] - a[0])
+    def elen(i):
+        a, c = pts[i], pts[(i + 1) % n]
+        return math.hypot(c[0] - a[0], c[1] - a[1])
+    best, cur = [], []
+    for k in range(2 * n):
+        i = k % n
+        ok = elen(i) < 6.5
+        if ok and cur:
+            d = abs((heading(i) - heading(cur[-1]) + math.pi) % (2 * math.pi) - math.pi)
+            ok = d < math.radians(25)
+        if ok:
+            if cur and len(cur) >= n:
+                break
+            cur.append(i)
+        else:
+            cur = [i] if elen(i) < 6.5 else []
+        if sum(elen(j) for j in cur) > sum(elen(j) for j in best):
+            best = list(cur)
+    return set(best) if sum(elen(j) for j in best) > 10 else set()
+
+
+def cafe_extras(pts, lv, hw, h, bid, run):
+    n = len(pts)
+    order = sorted(run, key=lambda i: (i - min(run)) % n if max(run) - min(run) < n / 2 else (i + n // 2) % n)
+    # plaster piers at every vertex along the curved run
+    verts = [order[0]] + [(i + 1) % n for i in order]
+    for k, vi in enumerate(verts):
+        i_out = order[min(k, len(order) - 1)]
+        a, c = pts[i_out], pts[(i_out + 1) % n]
+        L, ux, uy, nx, ny = edge_frame(a, c)
+        p = pts[vi]
+        box(ext_buff, p[0] + nx * 0.35, p[1] + ny * 0.35, 0, hw, ux, uy, 0.35, 0.35, bid)
+    # deep cornice: the run pushed outward 2.2 m, as a thick slab over the glazing
+    outer, inner = [], []
+    for k, vi in enumerate(verts):
+        i_a = order[max(0, k - 1)]
+        i_b = order[min(k, len(order) - 1)]
+        _, _, _, n1x, n1y = edge_frame(pts[i_a], pts[(i_a + 1) % n])
+        _, _, _, n2x, n2y = edge_frame(pts[i_b], pts[(i_b + 1) % n])
+        mx, my = n1x + n2x, n1y + n2y
+        ml = math.hypot(mx, my) or 1
+        p = pts[vi]
+        outer.append((p[0] + mx / ml * 2.2, p[1] + my / ml * 2.2))
+        inner.append((p[0] - mx / ml * 0.4, p[1] - my / ml * 0.4))
+    z0, z1 = hw - 0.1, hw + 0.75
+    for k in range(len(verts) - 1):
+        q = [inner[k], inner[k + 1], outer[k + 1], outer[k]]
+        # q runs along the wall then out: with CCW pts that is clockwise from above
+        ext_buff.face([(x, y, z0) for x, y in q], bid=bid)                       # underside
+        ext_buff.face([(x, y, z1) for x, y in reversed(q)], bid=bid)             # top
+        o0, o1 = outer[k], outer[k + 1]
+        ext_buff.face([(o0[0], o0[1], z0), (o1[0], o1[1], z0), (o1[0], o1[1], z1), (o0[0], o0[1], z1)], bid=bid)
+    for end in (0, len(verts) - 1):
+        a_, b_ = inner[end], outer[end]
+        f = [(a_[0], a_[1], z0), (b_[0], b_[1], z0), (b_[0], b_[1], z1), (a_[0], a_[1], z1)]
+        ext_buff.face(f, bid=bid)
+        ext_buff.face(f[::-1], bid=bid)
+    # raking strut from the ground out front up to the cornice's middle
+    mid = len(verts) // 2
+    top = outer[mid]
+    i_m = order[min(mid, len(order) - 1)]
+    L, ux, uy, nx, ny = edge_frame(pts[i_m], pts[(i_m + 1) % n])
+    foot = (top[0] + nx * 2.5, top[1] + ny * 2.5)
+    w = 0.25
+    ring = [(-w, -w), (w, -w), (w, w), (-w, w)]
+    bot = [(foot[0] + ux * a1 + nx * b1, foot[1] + uy * a1 + ny * b1, 0) for a1, b1 in ring]
+    tp = [(top[0] + ux * a1 + nx * b1, top[1] + uy * a1 + ny * b1, z0) for a1, b1 in ring]
+    for k in range(4):
+        ext_buff.face([bot[k], bot[(k + 1) % 4], tp[(k + 1) % 4], tp[k]], bid=bid)
+        ext_buff.face([bot[k], tp[k], tp[(k + 1) % 4], bot[(k + 1) % 4]], bid=bid)   # both windings: the strut is thin
+    # green CAFETERIA sign over the entrance at the end of the run
+    e_end = order[-1]
+    a, c = pts[(e_end + 1) % n], pts[(e_end + 2) % n]
+    L, ux, uy, nx, ny = edge_frame(a, c)
+    sx, sy = a[0] + ux * min(3.0, L / 2) + nx * 0.12, a[1] + uy * min(3.0, L / 2) + ny * 0.12
+    box(ext_sign, sx, sy, 3.0, 3.6, ux, uy, min(1.6, L / 2 - 0.2), 0.08, bid)
+    # a round window (oculus) high on the longest plain wall
+    plain = [i for i in range(n) if i not in run]
+    if plain:
+        i = max(plain, key=lambda j: math.hypot(pts[(j + 1) % n][0] - pts[j][0], pts[(j + 1) % n][1] - pts[j][1]))
+        a, c = pts[i], pts[(i + 1) % n]
+        L, ux, uy, nx, ny = edge_frame(a, c)
+        cx, cy, cz = a[0] + ux * L * 0.3 + nx * 0.06, a[1] + uy * L * 0.3 + ny * 0.06, hw * 0.75
+        disc = [(cx + ux * 0.7 * math.cos(t) , cy + uy * 0.7 * math.cos(t), cz + 0.7 * math.sin(t))
+                for t in (2 * math.pi * j / 16 for j in range(16))]
+        ext_dark.face(disc[::-1], bid=bid)
+        ext_dark.face(disc, bid=bid)
+    # stone planter wall in front of the curved run
+    for k in range(len(verts) - 1):
+        p0, p1 = outer[k], outer[k + 1]
+        i_k = order[k]
+        _, ux, uy, nx, ny = edge_frame(pts[i_k], pts[(i_k + 1) % n])
+        q0 = (p0[0] + nx * 1.8, p0[1] + ny * 1.8)
+        q1 = (p1[0] + nx * 1.8, p1[1] + ny * 1.8)
+        mx, my = (q0[0] + q1[0]) / 2, (q0[1] + q1[1]) / 2
+        Lq = math.hypot(q1[0] - q0[0], q1[1] - q0[1])
+        if Lq > 0.3:
+            box(ext_stone, mx, my, 0, 0.7, (q1[0] - q0[0]) / Lq, (q1[1] - q0[1]) / Lq, Lq / 2 + 0.15, 0.2, bid, uv_scale=2.0)
+
+
 walls = {k: Builder() for k in WALL_MAT}
 roofs, roofs_c, paras, paras_c, tanks = Builder(), Builder(), Builder(), Builder(), Builder()
 for bi, bd in enumerate(S["buildings"]):
@@ -559,14 +719,20 @@ for bi, bd in enumerate(S["buildings"]):
     hw = min(h, lv * FLOOR)
     wb = walls[style]
     brick = style == "brick"
+    run = curved_run(pts) if style == "cafe" else set()
     for i in range(len(pts)):
         a, c = pts[i], pts[(i + 1) % len(pts)]
         L = math.hypot(c[0] - a[0], c[1] - a[1])
         if L < 0.05:
             continue
         bays = max(1, round(L / FLOOR))
-        wb.face([(a[0], a[1], 0), (c[0], c[1], 0), (c[0], c[1], hw), (a[0], a[1], hw)],
-                [(0, 0), (bays, 0), (bays, lv), (0, lv)], bid)
+        if i in run:
+            # double-height glazing: one texture repeat per two bays, full height
+            walls["cafe_glass"].face([(a[0], a[1], 0), (c[0], c[1], 0), (c[0], c[1], hw), (a[0], a[1], hw)],
+                                     [(0, 0), (L / (2 * FLOOR), 0), (L / (2 * FLOOR), 1), (0, 1)], bid)
+        else:
+            wb.face([(a[0], a[1], 0), (c[0], c[1], 0), (c[0], c[1], hw), (a[0], a[1], hw)],
+                    [(0, 0), (bays, 0), (bays, lv), (0, lv)], bid)
         if h > hw + 0.01:
             (paras_c if brick else paras).face(
                 [(a[0], a[1], hw), (c[0], c[1], hw), (c[0], c[1], h), (a[0], a[1], h)], bid=bid)
@@ -575,6 +741,8 @@ for bi, bd in enumerate(S["buildings"]):
         arts_extras(pts, lv, hw, h, bid)
     elif style == "library":
         library_extras(pts, lv, hw, h, bid)
+    elif style == "cafe":
+        cafe_extras(pts, lv, hw, h, bid, run)
     # the famous black rooftop water tank
     rnd = random.Random(bd["id"])
     if style not in ("shed", "glass") and rnd.random() < 0.55:
@@ -597,6 +765,9 @@ tanks.obj("water_tanks", M_TANK)
 ext_concrete.obj("buildings_arts_concrete", M_CONCRETE)
 ext_stone.obj("buildings_arts_stone", M_STONE, with_uv=True)
 ext_white.obj("buildings_library_white", M_WHITE_CONCRETE)
+ext_buff.obj("buildings_cafe_buff", M_BUFF)
+ext_sign.obj("buildings_cafe_sign", M_SIGN)
+ext_dark.obj("buildings_cafe_oculus", M_DARK_GLASS)
 
 
 # ------------------------------------------------------------------ vegetation prototypes
