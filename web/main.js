@@ -333,7 +333,7 @@ mapCv.width = Math.ceil(BX1 - BX0); mapCv.height = Math.ceil(BY1 - BY0);
 const mini = $('mini'), mg = mini.getContext('2d');
 performance.mark('tour:minimap');
 function drawMini(x, z, heading) {
-  const R = 95, span = 320;                      // metres shown across
+  const R = 95, span = 200;                      // metres shown across (the map is compressed 2x)
   mg.save();
   mg.clearRect(0, 0, 190, 190);
   mg.beginPath(); mg.arc(R, R, R, 0, 6.3); mg.clip();
