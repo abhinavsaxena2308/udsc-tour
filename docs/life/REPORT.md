@@ -1,7 +1,8 @@
 # Ambient life (life.txt) — progress
 
 Order from the brief: 1 traffic → 2 pedestrians → 3 shop crowds → 4 birds → 5 animals.
-**Done so far: item 1 (traffic), with placeholder car models.** Items 2–5 are not started.
+**Done so far: item 1 (traffic, placeholder car models) and item 2 (pedestrians, one base
+avatar).** Items 3–5 are not started.
 
 ## Item 1 — Traffic
 
@@ -72,9 +73,88 @@ Screenshots: `traffic-off-on.png` (all three times of day, same camera), full si
 - `scene.json` roads had **no one-way information**; it had to be added to `convert.py`.
 - Only **3** of the 49 areas are `parking`.
 
-## Items 2–5 — not started
+## Item 2 — Pedestrians
 
-They depend on assets the brief wants from **Ready Player Me, Mixamo and Sketchfab**, all of
-which require an account. I can't create accounts or enter passwords; the user needs to sign
-in (in the browser pane) before those downloads, and each one will be confirmed with its
-licence and size and recorded in `data/ASSETS.md`.
+Built without any new download or login: the crowd is made at startup from the student
+avatar (`student.glb`) and the Idle / Walk / Run clips (`anims.glb`) that the player already
+uses. So `data/ASSETS.md` has no new rows yet.
+
+### What shipped
+
+| Piece | Where |
+|---|---|
+| Batched skinned crowd: one `InstancedMesh`, skinning in the vertex shader from a baked bone texture (82 rows = Idle 30 + Walk 31 + Run 21 frames, 67 bones × 3 texels). Per instance: two frame rows + blend weight (idle ↔ walk cross-fade), part flags, colours | `web/world/crowdmesh.js` |
+| One material: the avatar's head / clothes / shoes / eye textures are drawn into a 2048×1024 atlas render target at startup | `crowdmesh.js` |
+| Variety per instance: top / bottom / shoe colour (Delhi-campus palette; the weave stays as brightness detail), skin tone, hair shade, short or long hair (42 %), backpack (45 %) or sling bag (17 %), height 0.93–1.07 | `crowdmesh.js`, `web/world/pedestrians.js` |
+| Walkable graph: footway / path / pedestrian / steps / track + every drivable road as pavement (w/2 + ~1 m off the centreline) + park / plaza outlines as loops (879 edges) | `pedestrians.js` (uses `roadgraph.js`) |
+| Behaviour: destination POI weighted toward food / metro / colleges, biased random walk to it, stand 4–16 s on arrival; stop to check the phone now and then; 1.1–1.6 m/s, ~6 % run; ~30 % in pairs / threes abreast; ~8 % in talking rings (2–3 facing each other, stood back from the kerb) | `pedestrians.js` |
+| Avoidance: separation within 1.2 m (people and the player, 2 m grid), every step checked with `blocked()` incl. tree trunks, sidestep ±30–90° when blocked | `pedestrians.js` |
+| Density by zone: edge weight grows near food / metro / college POIs, footpaths ×1.6, trunk roads ×0.6 | `pedestrians.js` |
+| Bubble like traffic: agents > 165 m away are moved to spots 35–150 m away, behind the camera when within drawing range | `pedestrians.js` |
+| Traffic now stops for pedestrians in front of it, not only the player | `traffic.js` |
+| `?life=0` → no crowd at all | `main.js` |
+| **Fix:** the retargeted hips left the feet ~0.15 m above the path (player too). Feet are measured once in the Idle pose and the body is lowered so soles rest on the path (y = 0.22) | `main.js`, `crowdmesh.js` |
+
+### Numbers
+
+Measured with the browser pane hidden (it throttles), 1280×960 canvas, not 1080p.
+
+| | crowd hidden | crowd on |
+|---|---|---|
+| Agents | — | 100 spawned, all simulated (within 165 m), 30–32 drawn in a campus-core view |
+| Within 120 m of the player | — | 47–52 |
+| Draw calls (`renderer.render`, incl. shadow pass) | 72 | 74 (**1 draw call** for all people + 1 in the shadow map) |
+| Triangles | 261,109 | 1,173,295 (13,431 per person, drawn twice: colour + shadow) |
+| Frame time, same view, median of 8 × 12 frames | 1.85 ms | 1.91 ms (cleanest run; later runs were 6–12 ms either way because of throttling) |
+| Pedestrian CPU per frame | — | 0.4–0.6 ms (one noisy run 1.4 ms) |
+| Startup (atlas + merge + bake + readback) | — | ~380 ms |
+| Wire bytes added | — | ~0 (generated); `crowdmesh.js` + `pedestrians.js` ≈ 14 KB gzip |
+
+Correctness over 60 simulated seconds (100 agents, sampled every second):
+
+- inside a building / within a tree trunk's radius: **0 / 6,000** samples
+- pairs closer than 0.4 m: 4–13 sample-pairs (brief moments while passing in groups)
+- talking rings standing on a carriageway: 0
+- stuck agents: 0
+
+Screenshots: `pedestrians-off-on.png` (same camera, crowd hidden vs shown, morning / noon /
+evening), full size in `ped-{morning,noon,evening}-{off,on}.png`; `ped-closeup.png` (long
+hair, backpack); `ped-feet.png` (crowd next to the player, both on the ground).
+
+### Deviations, and why
+
+1. **One base avatar, not 8–12.** Every extra avatar the brief names (Ready Player Me,
+   Mixamo, Sketchfab) needs an account login. Variety is colours, skin tone, hair, bags and
+   height on the one RPM body, which wears a suit with a waistcoat and bow tie. So there is
+   **no kurta, salwar kameez or saree yet**, and everyone has the same face and build. This
+   is the biggest gap against the brief. MakeHuman (open source, CC0 output, no account)
+   could fill it later.
+2. **No new animations.** Only the Soldier's Idle / Walk / Run exist. Talking rings and
+   phone stops use Idle, so standing people hold the Soldier's slightly wide-armed idle.
+3. **No mid LOD and no far billboards.** Everyone is full detail (13.4k tris) up to 120 m
+   and not drawn beyond. Adding a decimated LOD would mean a second draw call (or a
+   simplifier in the browser); the measured GPU cost here was small, but the triangle count
+   (+0.9 M) will matter on weak GPUs. A person at 120 m is a few pixels tall, so the cut is
+   barely visible, but it is a pop, not a fade.
+4. **`InstancedMesh` + bone texture indexed by frame**, not abeto's `BatchedMesh` + one
+   skeleton per instance. All people share one geometry, so instancing is simpler and the
+   bone texture holds animation frames (82 rows) instead of 64 live skeletons; still one draw
+   call. Phase 8 (multiplayer) would need per-player poses, which this texture can also hold
+   by adding rows.
+5. **100 agents, not 40–60.** With 64, only ~25 were in view on the open lawns; with 100,
+   47–52 are within 120 m. Still one draw call.
+6. **No benches.** `scene.json` has no `bench` POIs (the brief assumed it did).
+7. **No dedicated graph worker.** Building the walkable graph takes a few ms on the main
+   thread, so the worker was not worth it.
+
+### Wrong about the codebase
+
+- "`scene.json.pois` has `kind: 'bench'`": it has none.
+- The retargeted animation sets bone rotations in world space, so turning the avatar before
+  baking has no effect; yaw is applied per instance instead.
+
+## Items 3–5 — not started
+
+Shop crowds can reuse the same crowd mesh (standing rings at food / shop POIs). Birds and
+animals need models; the no-login route is to build simple ones in code, or download CC0
+packs, each confirmed with licence and size and recorded in `data/ASSETS.md`.
