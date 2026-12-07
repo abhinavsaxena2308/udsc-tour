@@ -21,6 +21,7 @@ import { createBirds } from './world/birds.js';
 import { edgeTrees, createBoundaryWall } from './world/boundary.js';
 import { markKikar } from './world/kikar.js';
 import { restyleCampus } from './world/campusStyle.js';
+import { createGround } from './world/ground.js';
 import { applySurveyNames, createLandmarks } from './world/landmarks.js';
 import { createLocomotion, GAIT } from './player/locomotion.js';
 
@@ -167,6 +168,8 @@ const landmarks = createLandmarks({ S, renderer, patch: POST ? (m) => patchMater
 scene.add(landmarks.group);
 // woodland trees away from roads and buildings are Ridge kikar (web/world/kikar.js)
 markKikar(S);
+// soil, dry grass, leaf litter under the trees, lawns and sandstone aprons (web/world/ground.js)
+createGround({ mapScene: mapGltf.scene, S, renderer });
 const veg = buildVegetation({ gltf: treesGltf, trees: S.trees, bushes: S.bushes, gbuffer: POST, renderer });
 scene.add(veg.mesh, veg.billboards);
 performance.mark('tour:vegetation');
