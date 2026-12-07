@@ -28,3 +28,8 @@ Thumbs.db
 
 # downloaded asset packs (CC0 Kenney Nature Kit lives here; see tools/trees_pack.mjs)
 data/kenney_src/
+
+# Mixamo downloads (Adobe's terms do not allow redistributing the raw files; only the
+# processed clips in web/assets/char/anims.glb ship with the game). See README.
+data/char_src/mixamo/
+data/char_src/mixamo.glb

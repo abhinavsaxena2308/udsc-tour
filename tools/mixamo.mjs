@@ -48,7 +48,8 @@ for (const f of files) {
   const obj = loader.parse(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), '');
   let skinned = false;
   obj.traverse((o) => { if (o.isSkinnedMesh) skinned = true; });
-  const clip = obj.animations[0];
+  // Mixamo files can hold an empty extra take next to the real one: use the fullest
+  const clip = obj.animations.reduce((best, c) => (!best || c.tracks.length > best.tracks.length ? c : best), null);
   const name = path.basename(f, path.extname(f));
   if (!clip) { console.warn(`  ${f}: no animation, skipped`); continue; }
   clip.name = name;
@@ -66,6 +67,9 @@ if (!base) {
 // FBX from Mixamo is in centimetres; the GLB is in metres like the rest of the tour
 const scene = new THREE.Scene();
 base.scale.multiplyScalar(0.01);
+// Mixamo rigs face +z; the Soldier rig the game was built on faces -z. Retargeting works in
+// world space, so without this turn every clip plays on a body facing backwards (moonwalking)
+base.rotation.y = Math.PI;
 scene.add(base);
 // keep the GLB small: the material is never shown (compress.mjs drops meshes and keeps the skin)
 base.traverse((o) => { if (o.isMesh) o.material = new THREE.MeshStandardMaterial(); });

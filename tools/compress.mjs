@@ -95,8 +95,12 @@ function useDraco(doc) {
 const kb = (n) => (n / 1024).toFixed(0) + ' KB';
 const size = (f) => fs.statSync(f).size;
 
+// `npm run compress -- anims` (or campus / student) rebuilds only those parts
+const ONLY = process.argv.slice(2);
+const want = (part) => !ONLY.length || ONLY.includes(part);
+
 // ---------------------------------------------------------------- campus.glb
-{
+if (want('campus')) {
   const f = A('campus.glb');
   const b0 = size(f);
   const doc = await io.read(f);
@@ -107,7 +111,7 @@ const size = (f) => fs.statSync(f).size;
 }
 
 // ---------------------------------------------------------------- anims.glb (Mixamo clips, or Soldier)
-{
+if (want('anims')) {
   const mixamo = fs.existsSync(SRC('mixamo.glb'));
   const src = SRC(mixamo ? 'mixamo.glb' : 'Soldier.glb');
   const doc = await io.read(src);
@@ -134,7 +138,7 @@ const size = (f) => fs.statSync(f).size;
 }
 
 // ---------------------------------------------------------------- student.glb
-{
+if (want('student')) {
   const src = SRC('student.glb');
   const doc = await io.read(src);
   const root = doc.getRoot();
