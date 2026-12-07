@@ -276,8 +276,9 @@ softenNormals(body, 0.7);
 const srcSkeleton = new THREE.Skeleton(new THREE.SkeletonHelper(animGltf.scene).bones);
 const mixer = new THREE.AnimationMixer(skin);
 const anim = {};
-for (const name of ['Idle', 'Walk', 'Run']) {
-  const src = THREE.AnimationClip.findByName(animGltf.animations, name);
+// every clip in anims.glb (Idle / Walk / Run at least; Mixamo builds can add Sprint, Fall, ...)
+for (const src of animGltf.animations) {
+  const name = src.name;
   const clip = SkeletonUtils.retargetClip(skin, srcSkeleton, src, {
     hip: 'mixamorigHips',
     scale: 1,

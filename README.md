@@ -32,6 +32,19 @@ npm run compress                          # textures -> KTX2, character assets
 python tools/luts.py                      # colour-grading LUTs
 ```
 
+### Character animations from Mixamo (optional)
+
+Download clips from [mixamo.com](https://www.mixamo.com) as FBX Binary, 30 fps, "In Place"
+ticked where offered; save one of them "With Skin" and the rest "Without Skin". Name each file
+after its clip (`Idle.fbx`, `Walk.fbx`, `Run.fbx`, ...) and put them in `data/char_src/mixamo/`, then:
+
+```bash
+npm run mixamo                            # FBX -> data/char_src/mixamo.glb (no Blender needed)
+npm run compress                          # -> web/assets/char/anims.glb
+```
+
+Without `mixamo.glb`, the build falls back to the three.js Soldier clips.
+
 ## Layout
 
 - `web/` — the tour (`main.js`, `render/` post-processing, G-buffer, time of day)

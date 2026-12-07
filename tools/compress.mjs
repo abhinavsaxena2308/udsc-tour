@@ -1,7 +1,8 @@
 // Asset compression step. Run after Blender:   npm run compress
 //
 //   web/assets/campus.glb       Draco (from Blender) kept; embedded PNG facades -> KTX2 ETC1S
-//   data/char_src/Soldier.glb -> web/assets/char/anims.glb    skeleton + Idle/Walk/Run only, Meshopt
+//   data/char_src/mixamo.glb  -> web/assets/char/anims.glb    skeleton + every clip, Meshopt
+//     (built by tools/mixamo.mjs from Mixamo FBX; without it, Soldier.glb's Idle/Walk/Run are used)
 //   data/char_src/student.glb -> web/assets/char/student.glb  pruned, textures <=512px KTX2, Draco
 //
 // Idempotent: campus textures that are already KTX2 are left alone.
@@ -105,12 +106,13 @@ const size = (f) => fs.statSync(f).size;
   console.log(`campus.glb   ${kb(b0)} -> ${kb(size(f))}   (textures ${kb(tb)} -> ${kb(ta)})`);
 }
 
-// ---------------------------------------------------------------- anims.glb (from Soldier)
+// ---------------------------------------------------------------- anims.glb (Mixamo clips, or Soldier)
 {
-  const src = SRC('Soldier.glb');
+  const mixamo = fs.existsSync(SRC('mixamo.glb'));
+  const src = SRC(mixamo ? 'mixamo.glb' : 'Soldier.glb');
   const doc = await io.read(src);
   const root = doc.getRoot();
-  for (const a of root.listAnimations()) if (!['Idle', 'Walk', 'Run'].includes(a.getName())) a.dispose();
+  if (!mixamo) for (const a of root.listAnimations()) if (!['Idle', 'Walk', 'Run'].includes(a.getName())) a.dispose();
   // keep the skeleton (the skin marks its joints as bones for the loader), drop everything visual
   for (const n of root.listNodes()) n.setMesh(null);
   // finger and end-bone tracks barely move in these clips; dropping them halves the file
@@ -128,7 +130,7 @@ const size = (f) => fs.statSync(f).size;
   await doc.transform(meshopt({ encoder: MeshoptEncoder, level: 'high' }));
   const out = A('char', 'anims.glb');
   await io.write(out, doc);
-  console.log(`anims.glb    ${kb(size(src))} (Soldier.glb) -> ${kb(size(out))}   clips: ${root.listAnimations().map((a) => a.getName()).join(', ')}`);
+  console.log(`anims.glb    ${kb(size(src))} (${path.basename(src)}) -> ${kb(size(out))}   clips: ${root.listAnimations().map((a) => a.getName()).join(', ')}`);
 }
 
 // ---------------------------------------------------------------- student.glb

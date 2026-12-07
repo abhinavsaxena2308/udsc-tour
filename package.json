@@ -9,7 +9,8 @@
     "serve": "node server.js",
     "compress": "node tools/compress.mjs",
     "trees": "node tools/trees_pack.mjs",
-    "audio": "node tools/audio.mjs"
+    "audio": "node tools/audio.mjs",
+    "mixamo": "node tools/mixamo.mjs"
   },
   "keywords": [],
   "author": "",
