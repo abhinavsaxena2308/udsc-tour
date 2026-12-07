@@ -132,7 +132,7 @@ void main() {
 	if (info.z < 0.5 || abs(info.z - ${CATEGORY.ui.toFixed(1)}) < 0.5 || d > 400.0) { gl_FragColor = vec4(1.0, d, 0.0, 1.0); return; }
 	vec3 P = viewPos(pc, d);
 	vec3 N = decodeN(info.xy);
-	float rPx = clamp(uAoRadius / (d * uProj.y) * uFullRes.y * 0.5, 2.0, 80.0);
+	float rPx = clamp(uAoRadius / (d * uProj.y) * uFullRes.y * 0.5, 2.0, 48.0);
 	float ang = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
 	float r2 = uAoRadius * uAoRadius, sum = 0.0;
 	ivec2 lim = ivec2(uFullRes) - 1;
@@ -144,7 +144,9 @@ void main() {
 		float vv = dot(v, v);
 		sum += max(0.0, 1.0 - vv / r2) * max(0.0, dot(v, N) - uAoBias * d) / (vv + 0.02);
 	}
-	gl_FragColor = vec4(clamp(1.0 - uAoIntensity * sum / 12.0, 0.0, 1.0), d, 0.0, 1.0);
+	// right in front of the lens the sample disc covers half the screen: fade AO out there
+	float nearFade = smoothstep(1.0, 3.0, d);
+	gl_FragColor = vec4(clamp(1.0 - uAoIntensity * nearFade * sum / 12.0, 0.0, 1.0), d, 0.0, 1.0);
 }`;
 
 // 4x4 depth-aware box blur of the half-res AO (keeps the occlusion off the far side of edges)
