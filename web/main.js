@@ -150,6 +150,28 @@ performance.mark('tour:vegetation');
 // ---------------------------------------------------------------- collision
 const [BX0, BY0, BX1, BY1] = S.bounds;
 const WORLD = { minX: BX0 + 6, maxX: BX1 - 6, minZ: -BY1 + 6, maxZ: -BY0 - 6 };
+// walk limit: the tour area (scene.json `zone`, written by tools/zone.mjs from the outline in
+// data/zone.json), filled into a 2 m grid once so the test is a lookup
+const ZC = 2, ZW = Math.ceil((BX1 - BX0) / ZC), ZH = Math.ceil((BY1 - BY0) / ZC);
+const zoneMask = S.zone ? new Uint8Array(ZW * ZH) : null;
+if (zoneMask) {
+  const poly = S.zone;
+  for (let j = 0; j < ZH; j++) {
+    const y = BY0 + (j + 0.5) * ZC, xs = [];
+    for (let a = 0, b = poly.length - 1; a < poly.length; b = a++) {
+      const [x1, y1] = poly[a], [x2, y2] = poly[b];
+      if ((y1 > y) !== (y2 > y)) xs.push(x1 + (y - y1) * (x2 - x1) / (y2 - y1));
+    }
+    xs.sort((m, n) => m - n);
+    for (let k = 0; k + 1 < xs.length; k += 2)
+      for (let i = Math.max(0, Math.ceil((xs[k] - BX0) / ZC - 0.5)); i < Math.min(ZW, (xs[k + 1] - BX0) / ZC - 0.5); i++) zoneMask[j * ZW + i] = 1;
+  }
+}
+const outsideZone = (x, z) => {
+  if (!zoneMask) return false;
+  const i = Math.floor((x - BX0) / ZC), j = Math.floor((-z - BY0) / ZC);
+  return i < 0 || j < 0 || i >= ZW || j >= ZH || !zoneMask[j * ZW + i];
+};
 const CELL = 40;
 const grid = new Map();
 const ck = (i, j) => i * 100003 + j;
@@ -171,7 +193,7 @@ for (const t of S.trees) {
   grid.get(k).trunks.push([t[0], -t[1]]);
 }
 function blocked(x, z, r, trunks = true) {
-  if (x < WORLD.minX || x > WORLD.maxX || z < WORLD.minZ || z > WORLD.maxZ) return true;
+  if (x < WORLD.minX || x > WORLD.maxX || z < WORLD.minZ || z > WORLD.maxZ || outsideZone(x, z)) return true;
   const i0 = Math.floor(x / CELL), j0 = Math.floor(z / CELL);
   const cell = grid.get(ck(i0, j0));
   if (cell) {
@@ -374,7 +396,8 @@ let mode = 'foot', riding = null, started = false, clock = 0;
 // remain, like the build before ambient life
 const traffic = createTraffic({
   scene: S, world: scene, blocked, ground: GROUND, gbuffer: POST, rand: rng(5),
-  counts: LIFE ? { moving: 80, parkedCars: 46, parkedAutos: 8 } : { moving: 0, parkedCars: 0, parkedAutos: 15 },
+  // sized for the campus-only map (tools/zone.mjs); the whole OSM area had 80 / 46 / 8
+  counts: LIFE ? { moving: 24, parkedCars: 16, parkedAutos: 8 } : { moving: 0, parkedCars: 0, parkedAutos: 15 },
 });
 const autos = traffic.vehicles;
 
@@ -719,5 +742,5 @@ function capture(view) {
   person.visible = mode === 'foot';
   return url;
 }
-window.__tour = { traffic, peds, shops, crowd, birds, life: LIFE, labels, startup: startupTimes, audio, veg, body, player, cam, loco, autos, places, teleport, blocked, keys, renderer, scene, camera, capture, post, tod, shared: gbShared, tier: POST ? TIER : 'off', get mode() { return mode; } };
+window.__tour = { outsideZone, traffic, peds, shops, crowd, birds, life: LIFE, labels, startup: startupTimes, audio, veg, body, player, cam, loco, autos, places, teleport, blocked, keys, renderer, scene, camera, capture, post, tod, shared: gbShared, tier: POST ? TIER : 'off', get mode() { return mode; } };
 requestAnimationFrame(frame);
