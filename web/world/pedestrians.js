@@ -23,8 +23,10 @@ const DRAW_RADIUS = 120;       // crowdmesh.js draws people up to this distance
 const SPAWN_MIN = 35, SPAWN_MAX = 150;
 const RADIUS = 0.3;            // body radius for collision
 const PERSONAL = 1.2;          // separation distance
-const WALK_REF = 1.7;          // m/s at which the Walk clip plays at 1x (as for the player)
-const RUN_REF = 4.2;
+// m/s at which the Walk / Run clips play at 1x (Mixamo clips, measured from the planted foot;
+// the old Soldier clips were 1.7 / 4.2)
+const WALK_REF = 1.5;
+const RUN_REF = 4.1;
 
 // where people go, and how much they gather there (follows the audio zones: food / metro high,
 // colleges medium)

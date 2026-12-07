@@ -63,6 +63,8 @@ Without `mixamo.glb`, the build falls back to the three.js Soldier clips.
   Ambiences, the auto-rickshaw engine, the horn and the music are synthesised in `web/audio/`.
 - Tree and bush models from Kenney's [Nature Kit](https://kenney.nl/assets/nature-kit), CC0.
   To rebuild `web/assets/trees.glb`, extract the kit to `data/kenney_src/extracted/` and run `npm run trees`.
-- Character animation from the three.js examples (`Soldier.glb`, Mixamo); character model
+- Character animations from [Mixamo](https://www.mixamo.com) (Adobe): Breathing Idle, Standard Walk,
+  Standard Run, Fast Run, Run To Stop, Jumping Up, Jump, Falling Idle, Falling To Landing; the
+  raw downloads are not in the repository. Fallback clips from the three.js examples (`Soldier.glb`). Character model
   from the three.js examples (`readyplayer.me.glb`, Ready Player Me). Check their licences
   before any commercial use.
