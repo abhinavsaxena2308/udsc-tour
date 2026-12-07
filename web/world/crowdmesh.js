@@ -7,8 +7,9 @@
 // crowd matches the player and adds no download:
 //   - parts kept: head, body, top, bottom, shoes, eyes (hat, beard, teeth dropped)
 //   - their textures are drawn into one atlas render target, so one material serves all
-//   - hair (short / long), a backpack and a sling bag are generated and skinned to bones;
-//     each instance switches them on or off with flags
+//   - hair (short / long), a backpack, a sling bag, a knee-length kurta and a dupatta are
+//     generated and skinned to bones; each instance switches them on or off with flags
+//   - per instance also a body build (lateral scale) and the dupatta colour
 //   - Idle / Walk / Run are retargeted (same as the player) and baked: per frame, per bone,
 //     the 3x4 matrix bone.matrixWorld * boneInverse goes into a float texture
 //   - per instance: two frame rows + blend weight, part flags, clothes / skin / hair colour
@@ -19,8 +20,8 @@ import * as THREE from 'three';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { MeshoptSimplifier } from 'meshoptimizer/simplifier';
 
-export const PART = { SKIN: 0, BODY: 1, TOP: 2, BOTTOM: 3, SHOES: 4, EYES: 5, HAIR: 6, HAIR_LONG: 7, BACKPACK: 8, SLING: 9 };
-export const FLAG = { BACKPACK: 1, SLING: 2, LONG_HAIR: 4 };
+export const PART = { SKIN: 0, BODY: 1, TOP: 2, BOTTOM: 3, SHOES: 4, EYES: 5, HAIR: 6, HAIR_LONG: 7, BACKPACK: 8, SLING: 9, KURTA: 10, DUPATTA: 11 };
+export const FLAG = { BACKPACK: 1, SLING: 2, LONG_HAIR: 4, KURTA: 8, DUPATTA: 16 };
 
 const KEEP = {
   Wolf3D_Head: PART.SKIN, Wolf3D_Body: PART.BODY, Wolf3D_Outfit_Top: PART.TOP,
@@ -186,6 +187,19 @@ export async function createCrowdMesh({ source, animGltf, renderer, max, maxNear
   rigid(box(0.07, 0.26, 0.3), 'Hips', M(0.2, -0.08, 0.0), PART.SLING);
   rigid(box(0.03, 0.62, 0.015), 'Spine2', M(0.0, -0.02, 0.13, 0, 0, -0.85), PART.SLING, 0.3);
   rigid(box(0.03, 0.62, 0.015), 'Spine2', M(0.0, -0.02, -0.15, 0, 0, 0.85), PART.SLING, 0.3);
+  // kurta: the tunic below the waist, a flared open cone on the hips down to the knees, wide
+  // enough that the thighs swing inside it; the shirt above takes the same colour
+  {
+    const g = new THREE.CylinderGeometry(0.17, 0.235, 0.58, 18, 1, true);
+    rigid(g, 'Hips', M(0, -0.19, 0.0, 0, 0, 0, 1.0, 1.0, 0.84), PART.KURTA, 0.92);
+  }
+  // dupatta worn as a stole: over both shoulders, the ends falling straight down the front and a
+  // wide fall down the back
+  rigid(box(0.34, 0.5, 0.01), 'Spine2', M(0.0, -0.13, -0.128, 0.08), PART.DUPATTA, 0.85);
+  for (const s of [-1, 1]) {
+    rigid(box(0.1, 0.5, 0.01), 'Spine2', M(s * 0.115, -0.13, 0.118, -0.06), PART.DUPATTA, 1.0);
+    rigid(box(0.1, 0.012, 0.25), 'Spine2', M(s * 0.115, 0.125, -0.005), PART.DUPATTA, 0.95);   // over the shoulder
+  }
 
   const geo = new THREE.InstancedBufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
@@ -277,8 +291,10 @@ export async function createCrowdMesh({ source, animGltf, renderer, max, maxNear
     float vatHidden() {
       float fl = iAnim.w;
       if (aPart > 7.5 && aPart < 8.5) return 1.0 - mod(floor(fl), 2.0);
-      if (aPart > 8.5) return 1.0 - mod(floor(fl / 2.0), 2.0);
+      if (aPart > 8.5 && aPart < 9.5) return 1.0 - mod(floor(fl / 2.0), 2.0);
       if (aPart > 6.5 && aPart < 7.5) return 1.0 - mod(floor(fl / 4.0), 2.0);
+      if (aPart > 9.5 && aPart < 10.5) return 1.0 - mod(floor(fl / 8.0), 2.0);
+      if (aPart > 10.5) return 1.0 - mod(floor(fl / 16.0), 2.0);
       return 0.0;
     }
   `;
@@ -304,11 +320,11 @@ export async function createCrowdMesh({ source, animGltf, renderer, max, maxNear
     injectVertex(sh);
     sh.uniforms.uSkinFix = { value: skinFix };
     sh.vertexShader = sh.vertexShader
-      .replace('void main() {', `attribute vec4 iC1; attribute vec4 iC2; attribute vec4 iC3;
-        varying float vPart; varying float vShade; varying vec4 vC1; varying vec4 vC2; varying vec4 vC3;
-        void main() { vPart = aPart; vShade = aShade; vC1 = iC1; vC2 = iC2; vC3 = iC3;`);
+      .replace('void main() {', `attribute vec4 iC1; attribute vec4 iC2; attribute vec4 iC3; attribute vec4 iC4;
+        varying float vPart; varying float vShade; varying vec4 vC1; varying vec4 vC2; varying vec4 vC3; varying vec4 vC4;
+        void main() { vPart = aPart; vShade = aShade; vC1 = iC1; vC2 = iC2; vC3 = iC3; vC4 = iC4;`);
     sh.fragmentShader = sh.fragmentShader
-      .replace('void main() {', `uniform vec3 uSkinFix; varying float vPart; varying float vShade; varying vec4 vC1; varying vec4 vC2; varying vec4 vC3;
+      .replace('void main() {', `uniform vec3 uSkinFix; varying float vPart; varying float vShade; varying vec4 vC1; varying vec4 vC2; varying vec4 vC3; varying vec4 vC4;
         vec3 unpackRGB(float f) { float r = floor(f / 65536.0), g = floor(mod(f, 65536.0) / 256.0), b = mod(f, 256.0); return pow(vec3(r, g, b) / 255.0, vec3(2.2)); }
         void main() {`)
       .replace('#include <map_fragment>', `#include <map_fragment>
@@ -324,7 +340,9 @@ export async function createCrowdMesh({ source, animGltf, renderer, max, maxNear
           else if (vPart < 4.5) diffuseColor.rgb = vC3.rgb * detail;
           else if (vPart < 5.5) {}
           else if (vPart < 7.5) diffuseColor.rgb = vec3(0.022, 0.016, 0.012) * vC2.w;
-          else diffuseColor.rgb = unpackRGB(vC3.w) * vShade;
+          else if (vPart < 9.5) diffuseColor.rgb = unpackRGB(vC3.w) * vShade;
+          else if (vPart < 10.5) diffuseColor.rgb = vC1.rgb * vShade;      // kurta: the top's colour
+          else diffuseColor.rgb = vC4.rgb * vShade;                        // dupatta
         }`);
   };
   material.customProgramCacheKey = () => 'crowd-vat';
@@ -342,7 +360,7 @@ export async function createCrowdMesh({ source, animGltf, renderer, max, maxNear
     for (const k in geo.attributes) g.setAttribute(k, geo.attributes[k]);
     g.setIndex(index);
     const inst = {};
-    for (const k of ['iAnim', 'iC1', 'iC2', 'iC3']) {
+    for (const k of ['iAnim', 'iC1', 'iC2', 'iC3', 'iC4']) {
       inst[k] = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4).setUsage(THREE.DynamicDrawUsage);
       g.setAttribute(k, inst[k]);
     }
@@ -387,13 +405,16 @@ export async function createCrowdMesh({ source, animGltf, renderer, max, maxNear
     if (!L || L.n >= L.cap) return false;
     const i = L.n++;
     q.setFromAxisAngle(up, heading + yaw);
-    m4.compose(p3.set(x, y - footLift * scale, z), q, s3.set(scale, scale, scale));
+    const build = look.build || 1;   // slimmer / broader, height unchanged
+    m4.compose(p3.set(x, y - footLift * scale, z), q, s3.set(scale * build, scale, scale * build));
     L.mesh.setMatrixAt(i, m4);
-    const { iAnim, iC1, iC2, iC3 } = L.inst;
+    const { iAnim, iC1, iC2, iC3, iC4 } = L.inst;
     iAnim.setXYZW(i, rowA, rowB, wB, look.flags);
     iC1.setXYZW(i, look.top[0], look.top[1], look.top[2], look.skin);
     iC2.setXYZW(i, look.bottom[0], look.bottom[1], look.bottom[2], look.hair);
     iC3.setXYZW(i, look.shoes[0], look.shoes[1], look.shoes[2], look.bag);
+    const dp = look.dupatta || look.top;
+    iC4.setXYZW(i, dp[0], dp[1], dp[2], 0);
     return true;
   }
   /** upload what was pushed since begin() */

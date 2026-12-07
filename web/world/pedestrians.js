@@ -42,22 +42,40 @@ const TOPS = [0xf2f0ea, 0xbcd3ea, 0x7a2430, 0xd9a62b, 0x1f2f55, 0x1b1b1d, 0x5d6b
 const BOTTOMS = [0x2a4a7b, 0x203556, 0x3a5f8f, 0x1c1c1f, 0xb59d73, 0x5b5f66, 0xece6d8, 0x4a3426, 0x6a7f9a];
 const SHOES = [0xeeeeee, 0x1e1e1e, 0x5a3b26, 0x7d7f84, 0xd9d2c3];
 const BAGS = [0x1f4e8c, 0x1b1b1d, 0x7a2430, 0x3d5a3a, 0x8b5a2b, 0x555b66, 0xc9b28a, 0x2d7d7a];
+// kurtas on campus: whites and pastels, and the deep colours of everyday cotton prints
+const KURTAS = [0xf3efe6, 0xe9d9c0, 0xc7dbe8, 0xf2c6cf, 0x8a1c2b, 0xc7902a, 0x1f6f6a, 0x3a3f8f, 0x6b2d5c, 0xb5462e, 0x557a3c, 0xe8e1a8];
+const MENS_KURTAS = [0xf3efe6, 0xe9d9c0, 0xc7dbe8, 0xb9a98a, 0x1f2f55, 0x8b8f94];
+const DUPATTAS = [0xd92e5b, 0xf0b62e, 0xc8263a, 0x2a9d8f, 0xe56b1f, 0x7b2d8e, 0xf4f1e8, 0x3f7fd0, 0x9cc54a];
+// leggings / salwar under a kurta
+const SALWARS = [0xf3efe6, 0x1c1c1f, 0xe9d9c0, 0x2a2f4f, 0x7a2430, 0xc8b8d8];
 const lin = (hex) => { const c = new THREE.Color(hex); return [c.r, c.g, c.b]; };
 
 /** A random person: clothes, skin tone, hair, bag, height. Shared with the shop crowds. */
 export function makeLook(rand, bagChance = 0.62) {
   const pick = (arr) => arr[Math.floor(rand() * arr.length)];
   const longHair = rand() < 0.42;
+  // Indian campus dress: many women in a kurta, most of them with a dupatta; some men in one
+  const kurta = longHair ? rand() < 0.55 : rand() < 0.14;
+  const dupatta = kurta && longHair && rand() < 0.7;
   const r = rand() / bagChance;
-  const flags = (longHair ? FLAG.LONG_HAIR : 0) | (r < 0.73 ? FLAG.BACKPACK : r < 1 ? FLAG.SLING : 0);
+  // a dupatta and a backpack fight for the same back: those carry a sling or nothing
+  let bagFlag = r < 0.73 ? FLAG.BACKPACK : r < 1 ? FLAG.SLING : 0;
+  if (dupatta && bagFlag === FLAG.BACKPACK) bagFlag = rand() < 0.6 ? FLAG.SLING : 0;
+  const flags = (longHair ? FLAG.LONG_HAIR : 0) | bagFlag | (kurta ? FLAG.KURTA : 0) | (dupatta ? FLAG.DUPATTA : 0);
   const bag = new THREE.Color(pick(BAGS)).convertLinearToSRGB();
   return {
     flags,
-    top: lin(pick(TOPS)), bottom: lin(pick(BOTTOMS)), shoes: lin(pick(SHOES)),
-    skin: 0.7 + rand() * 0.55,
+    top: lin(kurta ? pick(longHair ? KURTAS : MENS_KURTAS) : pick(TOPS)),
+    bottom: lin(kurta && longHair ? pick(SALWARS) : pick(BOTTOMS)),
+    shoes: lin(pick(SHOES)),
+    dupatta: dupatta ? lin(pick(DUPATTAS)) : null,
+    // skin multiplier on the avatar's pale texture: wheatish to dark brown, mostly in between
+    skin: 0.5 + Math.pow(rand(), 1.3) * 0.55,
     hair: 0.7 + rand() * 1.3,
     bag: Math.round(bag.r * 255) * 65536 + Math.round(bag.g * 255) * 256 + Math.round(bag.b * 255),
-    scale: longHair ? 0.93 + rand() * 0.07 : 0.96 + rand() * 0.11,
+    scale: longHair ? 0.92 + rand() * 0.08 : 0.95 + rand() * 0.12,
+    // build: slim to broad, a little wider spread for men
+    build: longHair ? 0.92 + rand() * 0.14 : 0.92 + rand() * 0.2,
   };
 }
 
