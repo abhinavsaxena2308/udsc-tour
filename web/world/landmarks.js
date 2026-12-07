@@ -10,6 +10,7 @@
 // Signs are drawn on canvases; the DU emblem is not reproduced (a plain ring stands in).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { stoneTexture } from './campusStyle.js';
 
 // ---------------------------------------------------------------- survey data
 export const SURVEY = {
@@ -37,6 +38,13 @@ export const SURVEY = {
     { lat: 28.583178, lon: 77.164439 },
     { lat: 28.590387, lon: 77.168292, sign: true, booth: true },   // metro end
     { lat: 28.590170, lon: 77.168423 },
+  ],
+  // web photos (docs/survey/BUILDINGS.md): the stone "University of Delhi South Campus" sign by
+  // the Google Maps campus pin, and the boards over two building entrances
+  monuments: [{ type: 'duStone', lat: 28.584593, lon: 77.163605 }],
+  buildingSigns: [
+    { building: "Geetanjali Hostel (Women's)", text: 'GEETANJALI HOSTEL', style: 'redBand' },
+    { building: 'Department of Biochemistry', text: 'BIMAL K. BACHHAWAT BLOCK', style: 'whiteBand' },
   ],
   props: [
     { type: 'policeBoard', lat: 28.583235, lon: 77.164170 },
@@ -304,6 +312,61 @@ function handPump(M) {
   return new THREE.Mesh(geo, M.pump);
 }
 
+function duStone(M, renderer, patch) {
+  // grey rubble wall on a low plinth, a cream stone plaque with the name, a planter in front
+  const g = new THREE.Group();
+  const stoneTex = stoneTexture(renderer);
+  stoneTex.repeat.set(2.2, 1.2);
+  const stone = new THREE.MeshStandardMaterial({ map: stoneTex, roughness: 0.95 });
+  patch?.(stone);
+  g.add(new THREE.Mesh(box(4.6, 0.35, 1.3, 0, 0), M.concrete));
+  g.add(new THREE.Mesh(box(4.0, 2.2, 0.7, 0, 0.35), stone));
+  g.add(new THREE.Mesh(box(4.15, 0.12, 0.8, 0, 2.55), M.concrete));
+  const tex = canvasTex(1100, 460, (c, W, H) => {
+    c.fillStyle = '#e9e1cc'; c.fillRect(0, 0, W, H);
+    c.strokeStyle = '#b9ae94'; c.lineWidth = 10; c.strokeRect(10, 10, W - 20, H - 20);
+    c.strokeStyle = '#5b5446'; c.lineWidth = 6; c.beginPath(); c.arc(W / 2, 96, 44, 0, Math.PI * 2); c.stroke();
+    c.fillStyle = '#4a4438'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    fitText(c, 'UNIVERSITY OF DELHI', `700 {s}px Georgia, "Times New Roman", serif`, 92, W - 120); c.fillText('UNIVERSITY OF DELHI', W / 2, 240);
+    fitText(c, 'SOUTH CAMPUS', `700 {s}px Georgia, "Times New Roman", serif`, 86, W - 220); c.fillText('SOUTH CAMPUS', W / 2, 360);
+  }, renderer);
+  g.add(new THREE.Mesh(new THREE.PlaneGeometry(2.3, 0.96).translate(0, 1.45, 0.356), signMat(tex, patch)));
+  g.add(new THREE.Mesh(mergeGeometries([box(4.2, 0.4, 0.12, 0, 0, 1.25), box(0.12, 0.4, 0.9, -2.04, 0, 0.85), box(0.12, 0.4, 0.9, 2.04, 0, 0.85)]), stone));
+  return g;
+}
+
+function bandSign(text, style, width, renderer, patch, M) {
+  const g = new THREE.Group();
+  const red = style === 'redBand';
+  const tex = canvasTex(Math.round(width * 160), 112, (c, W, H) => {
+    c.fillStyle = red ? '#b3262a' : '#f3f1ea'; c.fillRect(0, 0, W, H);
+    c.fillStyle = red ? '#ffffff' : '#1b1b1d'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    fitText(c, text, `800 {s}px ${LATIN}`, 78, W - 40); c.fillText(text, W / 2, H / 2 + 3);
+  }, renderer);
+  g.add(new THREE.Mesh(new THREE.PlaneGeometry(width, 0.7).translate(0, 0, 0.09), signMat(tex, patch)));
+  g.add(new THREE.Mesh(box(width + 0.1, 0.78, 0.16, 0, -0.39), red ? M.red : M.plaster));
+  // entrance canopy slab under the board
+  g.add(new THREE.Mesh(box(width + 0.6, 0.16, 1.6, 0, -0.62, 0.7), M.plaster));
+  return g;
+}
+
+/** The wall of a footprint that faces the nearest road: its midpoint and outward normal. */
+function roadFacingWall(S, pts) {
+  const area = pts.reduce((s, a, i) => { const b = pts[(i + 1) % pts.length]; return s + a[0] * b[1] - b[0] * a[1]; }, 0);
+  const o = area > 0 ? 1 : -1;   // CCW: outward normal is (dy, -dx)
+  let best = null;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length];
+    const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy);
+    if (L < 6) continue;
+    const nx = o * dy / L, ny = -o * dx / L;
+    const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+    const d = nearestRoad(S, mx + nx * 3, my + ny * 3).d;
+    if (!best || d < best.d) best = { d, x: mx, y: my, nx, ny, L };
+  }
+  return best;
+}
+
 // ---------------------------------------------------------------- placement
 /**
  * @param {object} o
@@ -352,6 +415,30 @@ export function createLandmarks({ S, patch, renderer }) {
       place(duPylon(M, renderer, patch), sx, sy, ux, uy);
       posts.push([sx, sy, 0.95]);
     }
+  }
+
+  for (const m of SURVEY.monuments) {
+    const [x, y] = toXY(S, m.lat, m.lon);
+    if (!inArea(x, y)) continue;
+    // set back 4 m from the nearest road edge, facing it
+    const r = nearestRoad(S, x, y, DRIVE);
+    const [ux, uy] = r.u;
+    let fx = -uy, fy = ux;
+    if (nearestRoad(S, x + fx * 0.5, y + fy * 0.5, DRIVE).d > r.d) { fx = -fx; fy = -fy; }
+    const back = r.w / 2 + 4 - r.d;
+    const sx = x - fx * back, sy = y - fy * back;
+    place(duStone(M, renderer, patch), sx, sy, fx, fy);
+    posts.push([sx - fy * 1.5, sy + fx * 1.5, 0.6], [sx, sy, 0.6], [sx + fy * 1.5, sy - fx * 1.5, 0.6]);
+  }
+
+  for (const s of SURVEY.buildingSigns) {
+    const b = S.buildings.find((bd) => bd.name === s.building);
+    if (!b) continue;
+    const wall = roadFacingWall(S, b.pts);
+    if (!wall) continue;
+    const width = Math.min(7, Math.max(4, wall.L * 0.45));
+    const sign = bandSign(s.text, s.style, width, renderer, patch, M);
+    place(sign, wall.x + wall.nx * 0.12, wall.y + wall.ny * 0.12, wall.nx, wall.ny, 0.22 + 3.35);
   }
 
   for (const p of SURVEY.props) {

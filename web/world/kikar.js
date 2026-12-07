@@ -69,7 +69,7 @@ export function kikarGeometry(seed) {
   }
 
   /** One leaf plate: a flat, jittered octahedron (8 faces), tilted a little. */
-  const oct = new THREE.OctahedronGeometry(1, 0).toNonIndexed().attributes.position;
+  const oct = new THREE.OctahedronGeometry(1, 0).attributes.position   // polyhedra are non-indexed already;
   function plate(c, r, h) {
     const yaw = R() * Math.PI * 2, cy = Math.cos(yaw), sy = Math.sin(yaw);
     const tilt = (R() - 0.5) * 0.5;

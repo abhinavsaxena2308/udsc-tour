@@ -20,6 +20,7 @@ import { createShopCrowds } from './world/crowds.js';
 import { createBirds } from './world/birds.js';
 import { edgeTrees, createBoundaryWall } from './world/boundary.js';
 import { markKikar } from './world/kikar.js';
+import { restyleCampus } from './world/campusStyle.js';
 import { applySurveyNames, createLandmarks } from './world/landmarks.js';
 import { createLocomotion, GAIT } from './player/locomotion.js';
 
@@ -143,6 +144,9 @@ mapGltf.scene.traverse((o) => {
 });
 scene.add(mapGltf.scene);
 flattenMaterials(mapGltf.scene);
+// the generic campus buildings were built as red brick; South Campus is grey rubble stone in
+// exposed concrete frames (web/world/campusStyle.js, docs/survey/BUILDINGS.md)
+restyleCampus(mapGltf.scene, renderer);
 
 // ---------------------------------------------------------------- vegetation (one BatchedMesh)
 function rng(seed) { return () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296; }
@@ -385,7 +389,8 @@ mapCv.width = Math.ceil(BX1 - BX0); mapCv.height = Math.ceil(BY1 - BY0);
     for (const a of S.areas) if (a.kind === k) { path(a.pts, true); g.fillStyle = AC[k]; g.fill(); }
   g.lineCap = g.lineJoin = 'round';
   for (const r of S.roads) { path(r.pts); g.lineWidth = Math.max(2.5, r.w); g.strokeStyle = r.w >= 9 ? '#fdfdfd' : r.w < 3 ? '#efe6d2' : '#f4f1ea'; g.stroke(); }
-  for (const b of S.buildings) { path(b.pts, true); g.fillStyle = b.style === 'brick' ? '#b5523f' : '#9a968c'; g.fill(); }
+  // campus buildings in the stone-and-concrete grey they really are (web/world/campusStyle.js)
+  for (const b of S.buildings) { path(b.pts, true); g.fillStyle = b.style === 'brick' ? '#857c70' : '#9a968c'; g.fill(); }
   path(S.campus, true); g.setLineDash([10, 8]); g.lineWidth = 4; g.strokeStyle = '#d0271d'; g.stroke(); g.setLineDash([]);
   if (S.zone) {
     // outside the tour area: shaded, behind the wall line
