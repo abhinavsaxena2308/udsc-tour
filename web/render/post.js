@@ -1,6 +1,8 @@
 // Post-processing chain (pmndrs/postprocessing on three r187).
 //
-//   1. GBufferOutlinePass  scene -> MRT (colour + info + depth), then screen-space ink outlines
+//   1. GBufferOutlinePass  scene -> MRT (colour + info + depth), half-res ambient occlusion from
+//                          that depth + normal (no second scene pass), then ink outlines
+//                          ('toon' look) or none ('real' look, the default)
 //   2. GodRaysEffect       sun shafts (high tier)
 //   3. DepthOfFieldEffect  off unless photo mode / intro asks for it
 //   4. Bloom -> ToneMapping (ACES) -> LUT   bloom on HDR, LUT on display-referred colour
@@ -35,6 +37,8 @@ uniform vec3 uDepthRange;     // relative 2nd-derivative depth threshold near / 
 uniform vec2 uNormalRange;    // 1 - dot(n0, n1) smoothstep range
 uniform vec3 uEdgeWeights;    // id, depth, normal (the id term separates coplanar buildings)
 uniform float uOutlineStrength;
+uniform sampler2D tAO;
+uniform float uAoStrength;
 varying vec2 vUv;
 
 // architectural lines only: buildings, roofs (and the player / autos). Terrain, water,
@@ -53,9 +57,15 @@ void main() {
 	vec4 col = texelFetch(tColor, pc, 0);
 	vec4 iC = texelFetch(tInfo, pc, 0);
 	float catC = iC.z;
+	// ambient occlusion: everything but the sky and the overlay; foliage takes it softer
+	if (uAoStrength > 0.0 && catC > 0.5 && !isUi(catC)) {
+		float ao = texture2D(tAO, vUv).r;
+		col.rgb *= mix(1.0, ao, uAoStrength * (isVeg(catC) ? 0.6 : 1.0));
+	}
 	// alpha carries the bloom selection to the bloom pass: only buildings (lit windows,
 	// glass) and actors (headlights) may bloom, never the sky or the ground
 	if (!inks(catC)) { gl_FragColor = vec4(col.rgb, 0.0); return; }
+	if (uOutlineStrength <= 0.0) { gl_FragColor = vec4(col.rgb, 1.0); return; }
 	float dC = linDepthAt(pc);
 
 	// thickness is defined in pixels at 1080p and rounded to whole texels
@@ -96,6 +106,66 @@ const FS_VERT = /* glsl */`
 varying vec2 vUv;
 void main() { vUv = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 1.0, 1.0); }`;
 
+// Scalable ambient obscurance (McGuire et al. 2012) at half resolution, from the G-buffer's
+// depth and view-space normals: a golden-angle spiral of samples within uAoRadius metres,
+// rotated per pixel. .r = AO, .g = linear depth for the bilateral blur.
+const AO_FRAG = /* glsl */`
+#include <packing>
+precision highp float;
+precision highp sampler2D;
+uniform sampler2D tDepth;
+uniform sampler2D tInfo;
+uniform vec2 uFullRes;
+uniform vec2 uProj;            // tan(fov / 2) * aspect, tan(fov / 2)
+uniform float cameraNear;
+uniform float cameraFar;
+uniform float uAoRadius;
+uniform float uAoIntensity;
+uniform float uAoBias;
+float linDepth(ivec2 p) { return -perspectiveDepthToViewZ(texelFetch(tDepth, p, 0).r, cameraNear, cameraFar); }
+vec3 viewPos(ivec2 p, float d) { vec2 ndc = (vec2(p) + 0.5) / uFullRes * 2.0 - 1.0; return vec3(ndc * uProj * d, -d); }
+vec3 decodeN(vec2 xy) { return vec3(xy, sqrt(max(0.0, 1.0 - dot(xy, xy)))); }
+void main() {
+	ivec2 pc = ivec2(gl_FragCoord.xy) * 2;
+	vec4 info = texelFetch(tInfo, pc, 0);
+	float d = linDepth(pc);
+	if (info.z < 0.5 || abs(info.z - ${CATEGORY.ui.toFixed(1)}) < 0.5 || d > 400.0) { gl_FragColor = vec4(1.0, d, 0.0, 1.0); return; }
+	vec3 P = viewPos(pc, d);
+	vec3 N = decodeN(info.xy);
+	float rPx = clamp(uAoRadius / (d * uProj.y) * uFullRes.y * 0.5, 2.0, 80.0);
+	float ang = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+	float r2 = uAoRadius * uAoRadius, sum = 0.0;
+	ivec2 lim = ivec2(uFullRes) - 1;
+	for (int i = 0; i < 12; i++) {
+		float t = (float(i) + 0.5) / 12.0;
+		float a = ang + float(i) * 2.39996323;
+		ivec2 q = clamp(pc + ivec2(vec2(cos(a), sin(a)) * t * rPx), ivec2(0), lim);
+		vec3 v = viewPos(q, linDepth(q)) - P;
+		float vv = dot(v, v);
+		sum += max(0.0, 1.0 - vv / r2) * max(0.0, dot(v, N) - uAoBias * d) / (vv + 0.02);
+	}
+	gl_FragColor = vec4(clamp(1.0 - uAoIntensity * sum / 12.0, 0.0, 1.0), d, 0.0, 1.0);
+}`;
+
+// 4x4 depth-aware box blur of the half-res AO (keeps the occlusion off the far side of edges)
+const AO_BLUR_FRAG = /* glsl */`
+precision highp float;
+precision highp sampler2D;
+uniform sampler2D tAO;
+uniform vec2 uAoRes;
+void main() {
+	ivec2 pc = ivec2(gl_FragCoord.xy);
+	float dC = texelFetch(tAO, pc, 0).g;
+	float sum = 0.0, wsum = 0.0;
+	ivec2 lim = ivec2(uAoRes) - 1;
+	for (int y = -2; y <= 1; y++) for (int x = -2; x <= 1; x++) {
+		vec2 s = texelFetch(tAO, clamp(pc + ivec2(x, y), ivec2(0), lim), 0).rg;
+		float w = exp(-abs(s.g - dC) / (0.03 * dC + 0.05));
+		sum += s.r * w; wsum += w;
+	}
+	gl_FragColor = vec4(sum / max(wsum, 1e-4), dC, 0.0, 1.0);
+}`;
+
 class GBufferOutlinePass extends Pass {
   constructor(world, camera, timer) {
     super('GBufferOutlinePass');
@@ -123,12 +193,32 @@ class GBufferOutlinePass extends Pass {
       uDepthRange: { value: new THREE.Vector3(0.08, 0.05, 0.03) },
       uNormalRange: { value: new THREE.Vector2(0.25, 0.45) },
       uOutlineStrength: { value: 0.85 },
+      tAO: { value: null }, uAoStrength: { value: 0 },
     };
-    this.fullscreenMaterial = new THREE.ShaderMaterial({
+    // ambient occlusion targets (half resolution) and their materials
+    const aoTarget = () => {
+      const t = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
+      t.texture.generateMipmaps = false;
+      return t;
+    };
+    this.aoRT = aoTarget();
+    this.aoBlurRT = aoTarget();
+    this.aoBlurRT.texture.minFilter = this.aoBlurRT.texture.magFilter = THREE.LinearFilter;
+    this.uniforms.tAO.value = this.aoBlurRT.texture;
+    this.aoUniforms = {
+      tDepth: this.uniforms.tDepth, tInfo: this.uniforms.tInfo, uFullRes: this.uniforms.uResolution,
+      uProj: { value: new THREE.Vector2(1, 1) }, cameraNear: this.uniforms.cameraNear, cameraFar: this.uniforms.cameraFar,
+      uAoRadius: { value: 2.4 }, uAoIntensity: { value: 1.8 }, uAoBias: { value: 0.0015 },
+    };
+    this.aoMaterial = new THREE.ShaderMaterial({ name: 'AOMaterial', uniforms: this.aoUniforms, vertexShader: FS_VERT, fragmentShader: AO_FRAG, depthTest: false, depthWrite: false });
+    this.aoBlurUniforms = { tAO: { value: this.aoRT.texture }, uAoRes: { value: new THREE.Vector2(1, 1) } };
+    this.aoBlurMaterial = new THREE.ShaderMaterial({ name: 'AOBlurMaterial', uniforms: this.aoBlurUniforms, vertexShader: FS_VERT, fragmentShader: AO_BLUR_FRAG, depthTest: false, depthWrite: false });
+    this.outlineMaterial = new THREE.ShaderMaterial({
       glslVersion: null,
       name: 'OutlineMaterial', uniforms: this.uniforms, vertexShader: FS_VERT, fragmentShader: OUTLINE_FRAG,
       depthTest: false, depthWrite: false,
     });
+    this.fullscreenMaterial = this.outlineMaterial;
   }
 
   get depthTexture() { return this.rt.depthTexture; }
@@ -141,17 +231,32 @@ class GBufferOutlinePass extends Pass {
     this.timer.end('scene');
     this.uniforms.cameraNear.value = this.worldCamera.near;
     this.uniforms.cameraFar.value = this.worldCamera.far;
+    if (this.uniforms.uAoStrength.value > 0) {
+      const c = this.worldCamera, ty = Math.tan(THREE.MathUtils.degToRad(c.fov) / 2);
+      this.aoUniforms.uProj.value.set(ty * c.aspect, ty);
+      this.fullscreenMaterial = this.aoMaterial;
+      renderer.setRenderTarget(this.aoRT);
+      renderer.render(this.scene, this.camera);
+      this.fullscreenMaterial = this.aoBlurMaterial;
+      renderer.setRenderTarget(this.aoBlurRT);
+      renderer.render(this.scene, this.camera);
+      this.fullscreenMaterial = this.outlineMaterial;
+    }
     renderer.setRenderTarget(this.renderToScreen ? null : outputBuffer);
     renderer.render(this.scene, this.camera);
   }
 
   setSize(w, h) {
     this.rt.setSize(w, h);
+    const hw = Math.max(1, Math.ceil(w / 2)), hh = Math.max(1, Math.ceil(h / 2));
+    this.aoRT.setSize(hw, hh);
+    this.aoBlurRT.setSize(hw, hh);
+    this.aoBlurUniforms.uAoRes.value.set(hw, hh);
     this.uniforms.uTexel.value.set(1 / w, 1 / h);
     this.uniforms.uResolution.value.set(w, h);
   }
 
-  dispose() { super.dispose(); this.rt.dispose(); }
+  dispose() { super.dispose(); this.rt.dispose(); this.aoRT.dispose(); this.aoBlurRT.dispose(); }
 }
 
 // --------------------------------------------------------------- GPU timer (EXT_disjoint_timer_query_webgl2)
@@ -224,8 +329,10 @@ async function loadStripLUT(url, size = 32) {
  * @param {THREE.Vector3} p.sunDir   shared, mutated by the time-of-day controller
  * @param {'low'|'mid'|'high'} p.tier
  * @param {Record<string,string>} p.lutUrls  { morning, noon, evening }
+ * @param {'real'|'toon'} [p.look]  'real' (default): no ink lines, a light grade, ambient
+ *   occlusion. 'toon': the illustrated look (ink outlines, the grade at 70 %, no AO).
  */
-export async function createPost({ renderer, scene, camera, sunDir, tier, lutUrls }) {
+export async function createPost({ renderer, scene, camera, sunDir, tier, lutUrls, look = 'real' }) {
   renderer.toneMapping = THREE.NoToneMapping;   // tone mapping now runs in the chain, after bloom
   renderer.info.autoReset = false;              // count draw calls over the whole frame, not the last pass
   const gl = renderer.getContext();
@@ -239,7 +346,7 @@ export async function createPost({ renderer, scene, camera, sunDir, tier, lutUrl
   // hardware trilinear filtering: tetrahedral interpolation cost ~0.3 ms for no visible gain on these smooth grades
   const lutEffect = new LUT3DEffect(lut, { tetrahedralInterpolation: false });
   // a grade, not a replacement for lighting: at full strength it flattens the sky scattering
-  lutEffect.blendMode.opacity.value = 0.7;
+  lutEffect.blendMode.opacity.value = look === 'toon' ? 0.7 : 0.25;
   const toneMapping = new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC });
 
   let gbuffer = null, godRays = null, dof = null, sunMesh = null, godRaysOn = true;
@@ -250,6 +357,10 @@ export async function createPost({ renderer, scene, camera, sunDir, tier, lutUrl
     composer.addPass(passes.aa = new EffectPass(camera, new FXAAEffect()));
   } else {
     gbuffer = new GBufferOutlinePass(scene, camera, timer);
+    if (look !== 'toon') {
+      gbuffer.uniforms.uOutlineStrength.value = 0;
+      gbuffer.uniforms.uAoStrength.value = 0.85;
+    }
     composer.addPass(gbuffer);
     if (tier === 'high') {
       // god rays need a light-source mesh; it is rendered only by the effect, never in the scene
@@ -345,7 +456,8 @@ export async function createPost({ renderer, scene, camera, sunDir, tier, lutUrl
   }
 
   return {
-    composer, render, setSize, setLutWeights, measureGpu, tier, passes, lut,
+    composer, render, setSize, setLutWeights, measureGpu, tier, look, passes, lut,
+    ao: gbuffer ? gbuffer.aoUniforms : null,
     outline: gbuffer?.uniforms ?? null,
     get gbuffer() { return gbuffer; },
     setDOF(on, focus = 12, range = 25) {

@@ -40,6 +40,8 @@ const QS = new URLSearchParams(location.search);
 const REDUCED_MOTION = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const TIER = ['low', 'mid', 'high'].includes(QS.get('q')) ? QS.get('q') : 'high';
 const POST = QS.get('post') !== '0';
+// ?look=toon brings back the illustrated look (ink outlines, strong grade); default is 'real'
+const LOOK = QS.get('look') === 'toon' ? 'toon' : 'real';
 // ?life=0 turns off ambient life (moving traffic, parked cars) for A/B captures
 const LIFE = QS.get('life') !== '0';
 
@@ -706,7 +708,7 @@ function frame(now) {
 performance.mark('tour:post-start');
 if (POST) {
   post = await createPost({
-    renderer, scene, camera, sunDir, tier: TIER,
+    renderer, scene, camera, sunDir, tier: TIER, look: LOOK,
     lutUrls: {
       morning: new URL('./assets/lut/lut-morning.png', import.meta.url).href,
       noon: new URL('./assets/lut/lut-noon.png', import.meta.url).href,
