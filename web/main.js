@@ -19,6 +19,7 @@ import { createPedestrians } from './world/pedestrians.js';
 import { createShopCrowds } from './world/crowds.js';
 import { createBirds } from './world/birds.js';
 import { edgeTrees, createBoundaryWall } from './world/boundary.js';
+import { markKikar } from './world/kikar.js';
 import { applySurveyNames, createLandmarks } from './world/landmarks.js';
 import { createLocomotion, GAIT } from './player/locomotion.js';
 
@@ -158,6 +159,8 @@ if (S.zone) {
 applySurveyNames(S);
 const landmarks = createLandmarks({ S, renderer, patch: POST ? (m) => patchMaterial(m, CATEGORY.building, { constantId: 9 }) : null });
 scene.add(landmarks.group);
+// woodland trees away from roads and buildings are Ridge kikar (web/world/kikar.js)
+markKikar(S);
 const veg = buildVegetation({ gltf: treesGltf, trees: S.trees, bushes: S.bushes, gbuffer: POST, renderer });
 scene.add(veg.mesh, veg.billboards);
 performance.mark('tour:vegetation');

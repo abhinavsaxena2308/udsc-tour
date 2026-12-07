@@ -42,8 +42,14 @@ UDSC Cafeteria within 5 m.
   Biochemistry, Department of Financial Studies, EV charging, Police Booth
 - Left out: Basketball Court, which is just outside the outline.
 
+## Kikar woodland (`web/world/kikar.js`)
+Trees standing at least 7 m from roads and 5 m from buildings, and no taller than 10.5 m in the
+canopy map, are now kikar (Prosopis juliflora). That covers the woodland and the belt outside the
+wall: 2,626 of 3,789 trees. Four variants are generated in code, each with thin crooked stems,
+near-horizontal branches with drooping tips, and an open crown of small leaf plates
+(about 370 to 1,000 triangles each). Trees along roads and next to buildings keep the planted look.
+
 ## Not done yet
-- Ridge kikar woodland in place of the Kenney low-poly trees
 - Striped median kerbs on Benito Juarez Marg, and tiled footpaths
 - The police-booth building itself, with its peeling plaster
 - Buildings inside the campus: Street View cannot see them, so this needs photos

@@ -6,20 +6,23 @@
 import * as THREE from 'three';
 import { patchMaterial, CATEGORY, shared as gbShared } from '../render/gbuffer.js';
 import { renderAtlas, createBillboards, LOD_GLSL } from './billboards.js';
+import { kikarGeometry, KIKAR_WIDEN } from './kikar.js';
 
 // trees beyond LOD_FAR become billboards (cross-faded over LOD_BAND); bushes simply stop
 // drawing beyond BUSH_FAR
 export const LOD_FAR = 160, LOD_BAND = 20, BUSH_FAR = 120;
 
 // scene.json stores tree scale relative to the old Blender prototypes; these are their
-// heights at scale 1 (TOP in tools/convert.py), so height in metres = scale * TOP[kind]
-const OLD_TOP = [7.2, 9.4, 7.4];
+// heights at scale 1 (TOP in tools/convert.py), so height in metres = scale * TOP[kind].
+// Kind 3 is kikar (kikar.js markKikar), whose scale is already the height in metres.
+const OLD_TOP = [7.2, 9.4, 7.4, 1];
 
 const BROAD = ['tree_default', 'tree_oak', 'tree_detailed', 'tree_fat', 'tree_thin'];
 const BIG = ['tree_plateau', 'tree_oak', 'tree_detailed', 'tree_thin'];
 const COLUMN = ['tree_tall', 'tree_simple'];
 const PALMS = ['tree_palmTall', 'tree_palmBend'];
 const BUSHES = ['plant_bush', 'plant_bushLarge', 'plant_bushDetailed'];
+const KIKAR = ['tree_kikar0', 'tree_kikar1', 'tree_kikar2', 'tree_kikar3'];   // generated, kikar.js
 
 function hash(x, z, k = 0) {
   const s = Math.sin(x * 12.9898 + z * 78.233 + k * 37.719) * 43758.5453;
@@ -33,7 +36,8 @@ export function pickTree(t) {
   const height = s * OLD_TOP[kind];
   const h = hash(x, y);
   let name;
-  if (kind === 1) name = pick(COLUMN, h);                       // narrow, ashoka-like
+  if (kind === 3) name = pick(KIKAR, h);                        // Ridge woodland
+  else if (kind === 1) name = pick(COLUMN, h);                       // narrow, ashoka-like
   else if (height >= 13) name = pick(BIG, h);                   // the big old canopies
   else if (height < 11 && hash(x, y, 3) < 0.06) name = pick(PALMS, h);
   else name = pick(BROAD, h);
@@ -51,6 +55,7 @@ export function pickTree(t) {
 export function buildVegetation({ gltf, trees, bushes, gbuffer, renderer }) {
   const geoms = {};
   gltf.scene.traverse((o) => { if (o.isMesh) geoms[o.name] = o.geometry; });
+  KIKAR.forEach((n, i) => { geoms[n] = kikarGeometry(i + 1); });
 
   // one set of uniforms for every vegetation shader: a single update per frame drives the
   // wind and the LOD fade for all ~10k trees, near and far
@@ -127,7 +132,11 @@ export function buildVegetation({ gltf, trees, bushes, gbuffer, renderer }) {
     const { name, height } = pickTree(t);
     const h = hash(t[0], t[1], 11);
     const widen = 0.85 + 0.3 * hash(t[0], t[1], 5);
-    if (PALMS.includes(name)) place(name, t[0], t[1], height, widen, 0.2 + 0.03 * h, 0.5, 0.3);
+    if (KIKAR.includes(name)) {
+      // broad, open crown; light olive leaves, a touch grey in the dry season
+      const kw = KIKAR_WIDEN[0] + (KIKAR_WIDEN[1] - KIKAR_WIDEN[0]) * hash(t[0], t[1], 5);
+      place(name, t[0], t[1], height, kw, 0.2 + 0.05 * h, 0.4 + 0.12 * h, 0.33 + 0.05 * h);
+    } else if (PALMS.includes(name)) place(name, t[0], t[1], height, widen, 0.2 + 0.03 * h, 0.5, 0.3);
     else place(name, t[0], t[1], height, widen, 0.24 + 0.08 * h, 0.48 + 0.15 * h, height >= 13 ? 0.2 : 0.24 + 0.04 * h);
   }
   for (const b of bushes) {
