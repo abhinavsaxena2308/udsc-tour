@@ -18,6 +18,7 @@ import { createCrowdMesh } from './world/crowdmesh.js';
 import { createPedestrians } from './world/pedestrians.js';
 import { createShopCrowds } from './world/crowds.js';
 import { createBirds } from './world/birds.js';
+import { edgeTrees, createBoundaryWall } from './world/boundary.js';
 import { createLocomotion, GAIT } from './player/locomotion.js';
 
 // World axes: x = east, y = up, z = south (scene.json "y" north -> z = -y)
@@ -143,6 +144,14 @@ flattenMaterials(mapGltf.scene);
 
 // ---------------------------------------------------------------- vegetation (one BatchedMesh)
 function rng(seed) { return () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296; }
+// edge of the tour area (tools/zone.mjs): a tree belt outside it, added before the trees and
+// their trunk collision are built, and the boundary wall
+if (S.zone) S.trees.push(...edgeTrees(S.zone, rng(23)));
+if (S.zone) {
+  const wall = createBoundaryWall(S.zone, { patch: POST ? (m) => patchMaterial(m, CATEGORY.building, { constantId: 7 }) : null });
+  scene.add(wall);
+  wallMeshes.push(wall);   // the chase camera stops at it like at a building
+}
 const veg = buildVegetation({ gltf: treesGltf, trees: S.trees, bushes: S.bushes, gbuffer: POST, renderer });
 scene.add(veg.mesh, veg.billboards);
 performance.mark('tour:vegetation');
@@ -347,6 +356,7 @@ const namedRoads = S.roads.filter((r) => r.name).map((r) => ({ name: r.name, pts
 
 // ---------------------------------------------------------------- minimap (pre-rendered, 1px = 1m)
 performance.mark('tour:labels');
+const MAP_OUTSIDE = '#978e7c';   // minimap colour past the zone edge (and past the canvas)
 const mapCv = document.createElement('canvas');
 mapCv.width = Math.ceil(BX1 - BX0); mapCv.height = Math.ceil(BY1 - BY0);
 {
@@ -361,6 +371,13 @@ mapCv.width = Math.ceil(BX1 - BX0); mapCv.height = Math.ceil(BY1 - BY0);
   for (const r of S.roads) { path(r.pts); g.lineWidth = Math.max(2.5, r.w); g.strokeStyle = r.w >= 9 ? '#fdfdfd' : r.w < 3 ? '#efe6d2' : '#f4f1ea'; g.stroke(); }
   for (const b of S.buildings) { path(b.pts, true); g.fillStyle = b.style === 'brick' ? '#b5523f' : '#9a968c'; g.fill(); }
   path(S.campus, true); g.setLineDash([10, 8]); g.lineWidth = 4; g.strokeStyle = '#d0271d'; g.stroke(); g.setLineDash([]);
+  if (S.zone) {
+    // outside the tour area: shaded, behind the wall line
+    g.beginPath(); g.rect(0, 0, mapCv.width, mapCv.height);
+    S.zone.forEach((p, i) => (i ? g.lineTo(X(p[0]), Y(p[1])) : g.moveTo(X(p[0]), Y(p[1])))); g.closePath();
+    g.fillStyle = MAP_OUTSIDE; g.fill('evenodd');
+    path(S.zone, true); g.lineWidth = 3; g.strokeStyle = '#8e3a28'; g.stroke();
+  }
 }
 const mini = $('mini'), mg = mini.getContext('2d');
 performance.mark('tour:minimap');
@@ -369,7 +386,7 @@ function drawMini(x, z, heading) {
   mg.save();
   mg.clearRect(0, 0, 190, 190);
   mg.beginPath(); mg.arc(R, R, R, 0, 6.3); mg.clip();
-  mg.fillStyle = '#d9d2bd'; mg.fillRect(0, 0, 190, 190);
+  mg.fillStyle = S.zone ? MAP_OUTSIDE : '#d9d2bd'; mg.fillRect(0, 0, 190, 190);
   const sx = x - BX0 - span / 2, sy = BY1 + z - span / 2;
   mg.drawImage(mapCv, sx, sy, span, span, 0, 0, 190, 190);
   mg.translate(R, R); mg.rotate(Math.PI - heading);
