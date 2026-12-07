@@ -2,13 +2,14 @@
 // other, never leave the road and never enter a building. Every vehicle (moving and parked)
 // is one BatchedMesh: one draw call, per-instance culling, wheels as their own instances.
 //
-// The auto-rickshaw is the existing blockout; the car is a temporary blockout until real
-// models are sourced (see docs/life/REPORT.md).
+// Cars come in three body types (hatchback, sedan, SUV), all generated in vehicleModels.js,
+// with the CNG auto; scooters and motorbikes stand parked in rows by the buildings.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildRoadGraph, DRIVABLE, pointOnEdge, endNode, exits, nearestOnGraph } from './roadgraph.js';
 import { stepVehicle } from './vehicle.js';
 import { patchMaterial, CATEGORY, shared } from '../render/gbuffer.js';
+import { vehicleGeometries, TWO_WHEELER_COLORS } from './vehicleModels.js';
 
 // target speeds (m/s) by road kind
 const SPEED = {
@@ -21,55 +22,7 @@ const NEAR_TARGET = 26;             // moving vehicles we try to keep within SIM
 const RECYCLE_FROM = 500;           // vehicles this far away may be moved closer, out of sight
 const CAR_COLORS = [[0xf2f2f0, 35], [0xb9bcc0, 25], [0x6b6e73, 10], [0xa31d1d, 10], [0x23468c, 8], [0x16171a, 7], [0xd8c9a8, 5]];
 
-// COLOR_0.a codes: 1 = plain, 0.75 = paint (tinted per instance), 0.5 = light (emissive at dusk)
-const PLAIN = 1, PAINT = 0.75, LIGHT = 0.5;
-function part(w, h, d, color, x, y, z, code = PLAIN) {
-  const g = new THREE.BoxGeometry(w, h, d).toNonIndexed();
-  g.translate(x, y, z);
-  g.deleteAttribute('uv');
-  const c = new THREE.Color(color), n = g.attributes.position.count, a = new Float32Array(n * 4);
-  for (let i = 0; i < n; i++) a.set([c.r, c.g, c.b, code], i * 4);
-  g.setAttribute('color', new THREE.BufferAttribute(a, 4));
-  return g;
-}
-
-function autoGeometry() {
-  return mergeGeometries([
-    part(1.3, 0.55, 2.3, 0x1f8a3b, 0, 0.62, 0),           // green body
-    part(1.25, 0.08, 2.2, 0x111111, 0, 0.92, 0),
-    part(1.3, 0.1, 2.1, 0xf2c21a, 0, 1.78, -0.1),          // yellow roof
-    part(1.25, 0.8, 0.08, 0xf2c21a, 0, 1.36, -1.1),        // back panel
-    part(0.06, 0.8, 0.06, 0x222222, -0.6, 1.34, 0.75),
-    part(0.06, 0.8, 0.06, 0x222222, 0.6, 1.34, 0.75),
-    part(0.7, 0.5, 0.5, 0x1f8a3b, 0, 0.7, 1.3),            // nose
-    part(0.5, 0.25, 0.05, 0xfff3b0, 0, 0.9, 1.56, LIGHT),  // headlight
-    part(1.0, 0.3, 0.5, 0x3a3a3a, 0, 1.0, -0.6),           // seat
-  ]);
-}
-const AUTO_WHEELS = [[0, 0.28, 1.35], [-0.62, 0.28, -0.8], [0.62, 0.28, -0.8]];
-
-function carGeometry() {   // placeholder hatchback blockout
-  return mergeGeometries([
-    part(1.62, 0.62, 3.7, 0xffffff, 0, 0.62, 0, PAINT),
-    part(1.48, 0.55, 2.05, 0xffffff, 0, 1.2, -0.25, PAINT),
-    part(1.5, 0.42, 1.95, 0x1d2630, 0, 1.2, -0.25),        // glass band
-    part(1.3, 0.16, 0.04, 0xfff3b0, 0, 0.78, 1.86, LIGHT), // headlights
-    part(1.3, 0.14, 0.04, 0xd02020, 0, 0.82, -1.86, LIGHT),// tail lights
-    part(1.66, 0.18, 3.74, 0x202224, 0, 0.36, 0),          // bumpers / sills
-  ]);
-}
-const CAR_WHEELS = [[-0.78, 0.31, 1.15], [0.78, 0.31, 1.15], [-0.78, 0.31, -1.15], [0.78, 0.31, -1.15]];
-
-function wheelGeometry() {
-  const g = new THREE.CylinderGeometry(0.3, 0.3, 0.18, 12).toNonIndexed();
-  g.rotateZ(Math.PI / 2);
-  g.deleteAttribute('uv');
-  const n = g.attributes.position.count, a = new Float32Array(n * 4);
-  for (let i = 0; i < n; i++) a.set([0.06, 0.06, 0.065, PLAIN], i * 4);
-  g.setAttribute('color', new THREE.BufferAttribute(a, 4));
-  return g;
-}
-
+// geometry: web/world/vehicleModels.js (hatchback / sedan / SUV, CNG auto, scooter, motorbike)
 /**
  * @param {object} p
  * @param {object} p.scene      scene.json
@@ -129,11 +82,12 @@ export function createTraffic({ scene: S, world, blocked, ground, gbuffer, count
   material.customProgramCacheKey = () => 'traffic-v1';
   if (gbuffer) patchMaterial(material, CATEGORY.actor, { id: 'batch', idOffset: 50000 });
 
-  const geoms = { auto: autoGeometry(), car: carGeometry(), wheel: wheelGeometry() };
+  const { geoms, wheels: WHEELS, carModels } = vehicleGeometries();
   const total = counts.moving + counts.parkedCars + counts.parkedAutos;
+  const TWO_WHEELERS = 140;   // parked scooters and motorbikes, at most
   let verts = 0;
   for (const g of Object.values(geoms)) verts += g.attributes.position.count;
-  const mesh = new THREE.BatchedMesh(total * 5 + 8, verts, 0, material);
+  const mesh = new THREE.BatchedMesh(total * 5 + 8 + TWO_WHEELERS, verts, 0, material);
   mesh.name = 'traffic';
   mesh.sortObjects = false;
   mesh.castShadow = true;
@@ -144,7 +98,7 @@ export function createTraffic({ scene: S, world, blocked, ground, gbuffer, count
   // ---------------------------------------------------------------- vehicles
   const vehicles = [];
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
-  const pos = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1), wl = new THREE.Matrix4(), spin = new THREE.Matrix4();
+  const pos = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1), wl = new THREE.Matrix4(), spin = new THREE.Matrix4(), wsc = new THREE.Matrix4();
   const col = new THREE.Color(), pt = { x: 0, z: 0, tx: 0, tz: 0 };
 
   function pickCarColor() {
@@ -153,15 +107,19 @@ export function createTraffic({ scene: S, world, blocked, ground, gbuffer, count
     return CAR_COLORS[0][0];
   }
 
+  // hatchbacks are most of Delhi's cars; sedans and SUVs share the rest
+  const pickModel = () => { const r = rand(); return r < 0.5 ? 'hatch' : r < 0.75 ? 'sedan' : 'suv'; };
   function makeVehicle(kind, x, z, heading) {
+    const model = kind === 'car' ? pickModel() : kind;
     const v = {
-      kind, x, z, heading, speed: 0, maxSpeed: kind === 'car' ? 16 : 12,
+      kind, model, x, z, heading, speed: 0, maxSpeed: kind === 'car' ? 16 : 12,
       anchor: new THREE.Object3D(),         // for positional audio and debugging
       ai: false, parked: true, route: [], s: 0, lane: 0, stuck: 0, spin: 0, speedFactor: 0.85 + rand() * 0.3,
-      bodyId: mesh.addInstance(gid[kind]), wheels: [],
+      bodyId: mesh.addInstance(gid[model]), wheels: [],
     };
     mesh.setColorAt(v.bodyId, kind === 'car' ? col.set(pickCarColor()) : col.set(0xffffff));
-    for (const w of kind === 'car' ? CAR_WHEELS : AUTO_WHEELS) v.wheels.push({ id: mesh.addInstance(gid.wheel), at: w });
+    const wl = WHEELS[model];
+    for (const w of wl.at) v.wheels.push({ id: mesh.addInstance(gid.wheel), at: w, s: wl.scale });
     v.anchor.name = `vehicle-${vehicles.length}`;
     world.add(v.anchor);
     vehicles.push(v);
@@ -178,6 +136,7 @@ export function createTraffic({ scene: S, world, blocked, ground, gbuffer, count
     spin.makeRotationX(v.spin);
     for (const w of v.wheels) {
       wl.makeTranslation(w.at[0], w.at[1], w.at[2]).multiply(spin);
+      if (w.s !== 1) wl.multiply(wsc.makeScale(w.s, w.s, w.s));
       mesh.setMatrixAt(w.id, wl.premultiply(m4));
     }
     v.anchor.position.copy(pos);
@@ -302,6 +261,60 @@ export function createTraffic({ scene: S, world, blocked, ground, gbuffer, count
   for (let i = lotCars; i < counts.parkedCars; i++) parkKerbside('car');
   for (let i = 0; i < counts.parkedAutos; i++) parkKerbside('auto');
 
+  // parked two-wheelers: angled rows along the road-facing wall of the bigger buildings, as at
+  // every department on campus (static instances; they never move)
+  let twoWheelers = 0;
+  const twoWheelerSpots = [];   // [x, z] world, for debugging / captures
+  {
+    const roadSegs = [];
+    for (const r of S.roads) for (let i = 0; i < r.pts.length - 1; i++) roadSegs.push([r.pts[i], r.pts[i + 1], (r.w || 4) / 2]);
+    const roadDist = (x, y) => {
+      let d = Infinity;
+      for (const [a, b, hw] of roadSegs) {
+        const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy || 1;
+        const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / l2));
+        d = Math.min(d, Math.hypot(x - a[0] - t * dx, y - a[1] - t * dy) - hw);
+      }
+      return d;
+    };
+    const polyArea = (p) => p.reduce((s, a, i) => { const b = p[(i + 1) % p.length]; return s + a[0] * b[1] - b[0] * a[1]; }, 0) / 2;
+    for (const b of S.buildings) {
+      const A = polyArea(b.pts);
+      if (Math.abs(A) < 300 || b.style === 'shed' || rand() < 0.35) continue;
+      const o = A > 0 ? 1 : -1;
+      // the longest wall within 30 m of a road, facing it
+      let best = null;
+      for (let i = 0; i < b.pts.length; i++) {
+        const p0 = b.pts[i], p1 = b.pts[(i + 1) % b.pts.length];
+        const dx = p1[0] - p0[0], dy = p1[1] - p0[1], L = Math.hypot(dx, dy);
+        if (L < 8) continue;
+        const nx = o * dy / L, ny = -o * dx / L;
+        const d = roadDist((p0[0] + p1[0]) / 2 + nx * 4, (p0[1] + p1[1]) / 2 + ny * 4);
+        if (d > 30) continue;
+        if (!best || d - L * 0.2 < best.score) best = { score: d - L * 0.2, p0, dx: dx / L, dy: dy / L, L, nx, ny };
+      }
+      if (!best) continue;
+      const n = Math.min(Math.floor(best.L / 0.85) - 2, 4 + Math.floor(rand() * 8));
+      const start = (best.L - n * 0.85) / 2;
+      for (let k = 0; k < n && twoWheelers < TWO_WHEELERS; k++) {
+        if (rand() < 0.15) continue;   // a gap here and there
+        const s = start + k * 0.85 + (rand() - 0.5) * 0.15;
+        const sx = best.p0[0] + best.dx * s + best.nx * 3.4, sy = best.p0[1] + best.dy * s + best.ny * 3.4;
+        const x = sx, zW = -sy;
+        if (blocked(x, zW, 0.5, true)) continue;
+        // nose to the wall, angled ~25 degrees, a little jitter
+        const face = Math.atan2(-best.nx, best.ny) + 0.45 + (rand() - 0.5) * 0.2;
+        const id = mesh.addInstance(gid[rand() < 0.62 ? 'scooter' : 'bike']);
+        mesh.setColorAt(id, col.set(TWO_WHEELER_COLORS[Math.floor(rand() * TWO_WHEELER_COLORS.length)]));
+        // parked on the side stand: lean a few degrees
+        q.setFromAxisAngle(up, face).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), 0.09));
+        mesh.setMatrixAt(id, m4.compose(pos.set(x, ground, zW), q, one));
+        twoWheelerSpots.push([x, zW]);
+        twoWheelers++;
+      }
+    }
+  }
+
   // ---------------------------------------------------------------- simulation
   const aiBlocked = (x, z, r) => blocked(x, z, r, false);   // buildings and map edge only
   let simulated = 0;
@@ -392,6 +405,8 @@ export function createTraffic({ scene: S, world, blocked, ground, gbuffer, count
     mesh, vehicles, graph, update, sync,
     get simulated() { return simulated; },
     get moving() { return vehicles.filter((v) => v.ai).length; },
+    get twoWheelers() { return twoWheelers; },
+    twoWheelerSpots,
     /** nearest auto-rickshaw the player may drive */
     nearestEnterable(x, z, maxDist) {
       let bestV = null, bd = maxDist;
