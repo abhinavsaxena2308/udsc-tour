@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "tour",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["-e", "process.env.PORT='3000';require('./server.js')"],
+      "port": 3000
+    }
+  ]
+}
