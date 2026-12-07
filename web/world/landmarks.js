@@ -310,13 +310,15 @@ function handPump(M) {
  * @param {object} o.S          scene.json (after the zone cut)
  * @param {(m: THREE.Material) => void} [o.patch]
  * @param {THREE.WebGLRenderer} [o.renderer]
- * @returns {{ group: THREE.Group, posts: number[][] }}  posts: [x, y(north), radius] for collision
+ * @returns {{ group: THREE.Group, posts: number[][], spawn: object|null }}  posts: [x, y(north), radius]
+ *   for collision; spawn: a spot 7 m outside the main gate and the direction into the campus
  */
 export function createLandmarks({ S, patch, renderer }) {
   const M = mats(patch);
   const group = new THREE.Group();
   group.name = 'survey_landmarks';
   const posts = [];
+  let spawn = null;   // in front of the main gate, outside, facing in
   const inArea = (x, y) => !S.zone || pip(x, y, S.zone);
   const campus = centroid(S.zone || S.campus);
   /** Put `obj` (local z = its front) at scene (x, y) facing scene direction (fx, fy). */
@@ -344,6 +346,7 @@ export function createLandmarks({ S, patch, renderer }) {
       place(guardBooth(M), bx, by, ux, uy);
       posts.push([bx, by, 1.15]);
     }
+    if (gt.sign && !spawn) spawn = { x: x + ux * 7, y: y + uy * 7, ix: -ux, iy: -uy };
     if (gt.sign) {
       const sx = x - nx * (half + 1.7) + ux * 0.6, sy = y - ny * (half + 1.7) + uy * 0.6;
       place(duPylon(M, renderer, patch), sx, sy, ux, uy);
@@ -377,5 +380,5 @@ export function createLandmarks({ S, patch, renderer }) {
     place(obj, x, y, fx, fy);
     if (rad) posts.push([x, y, rad]);
   }
-  return { group, posts };
+  return { group, posts, spawn };
 }

@@ -414,8 +414,13 @@ const player = { x: 0, z: 0, y: 0, vy: 0, heading: 0, speed: 0, phase: 0 };
 const cam = { yaw: Math.PI, pitch: 0.24, dist: 5, lastMouse: -10 };
 let mode = 'foot', riding = null, started = false, clock = 0;
 
-// spawn on the campus internal road if we can find it
-{
+// spawn outside the main gate (Benito Juarez Marg), facing the Delhi University sign and the
+// campus; without the survey landmarks, on the campus internal road
+if (landmarks.spawn) {
+  const sp = landmarks.spawn;
+  [player.x, player.z] = freeSpot(sp.x, -sp.y, 1.2);
+  player.heading = Math.atan2(sp.ix, -sp.iy);
+} else {
   const r = S.roads.find((r) => /South Campus/i.test(r.name)) || S.roads.find((r) => r.kind === 'service');
   const p = r ? r.pts[Math.floor(r.pts.length / 2)] : [0, 0];
   [player.x, player.z] = freeSpot(p[0], -p[1], 1.2);
