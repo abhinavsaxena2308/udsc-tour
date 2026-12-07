@@ -18,6 +18,7 @@ import { createCrowdMesh } from './world/crowdmesh.js';
 import { createPedestrians } from './world/pedestrians.js';
 import { createShopCrowds } from './world/crowds.js';
 import { createBirds } from './world/birds.js';
+import { createLocomotion, GAIT } from './player/locomotion.js';
 
 // World axes: x = east, y = up, z = south (scene.json "y" north -> z = -y)
 const GROUND = 0.28;
@@ -264,7 +265,11 @@ for (const n in RECOLOR) {
   hair.castShadow = true;
   headBone.add(hair);
 }
-person.add(body);
+// lean pivot between the player transform and the body: banks into turns, pitches with
+// acceleration (web/player/locomotion.js)
+const lean = new THREE.Group();
+lean.add(body);
+person.add(lean);
 scene.add(person);
 if (POST) body.traverse((o) => { if (o.isMesh) patchMaterial(o.material, CATEGORY.actor, { constantId: 1 }); });
 softenNormals(body, 0.7);
@@ -296,17 +301,13 @@ for (const name of ['Idle', 'Walk', 'Run']) {
   for (let i = 0; i < pos.count; i += 3) { feet.getVertexPosition(i, v); feet.localToWorld(v); minY = Math.min(minY, v.y - person.position.y); }
   if (isFinite(minY)) body.position.y = PATH_Y - GROUND - minY;
 }
-const WALK_SPEED = 2.0, RUN_SPEED = 6.5;
-function animate(speed, dt) {
-  const k = Math.min(1, dt * 8);
-  const run = Math.max(0, Math.min(1, (speed - WALK_SPEED) / (RUN_SPEED - WALK_SPEED - 1)));
-  const walk = Math.min(1, speed / 0.8) * (1 - run);
-  const want = { Idle: Math.max(0, 1 - walk - run), Walk: walk, Run: run };
-  for (const n in want) anim[n].setEffectiveWeight(anim[n].getEffectiveWeight() + (want[n] - anim[n].getEffectiveWeight()) * k);
-  anim.Walk.timeScale = Math.max(0.6, speed / 1.7);
-  anim.Run.timeScale = Math.max(0.7, speed / 5.2);
-  mixer.update(dt);
-}
+// GTA-style locomotion: momentum, turning arcs, pivots, lean, phase-locked walk/run blend,
+// head look; the camera dips when it reports a landing
+const camDip = { x: 0, v: 0 };
+const loco = createLocomotion({
+  person, lean, body, anim, mixer, blocked,
+  onLand: (impact) => { audio.land(); camDip.v -= Math.min(2.2, impact * 0.22); },
+});
 
 // ---------------------------------------------------------------- places + labels
 // floating labels: one SDF atlas, one draw call, occlusion + collision (web/ui/labels.js)
@@ -357,7 +358,7 @@ function drawMini(x, z, heading) {
 // ---------------------------------------------------------------- state
 const keys = new Set();
 const player = { x: 0, z: 0, y: 0, vy: 0, heading: 0, speed: 0, phase: 0 };
-const cam = { yaw: Math.PI, pitch: 0.32, dist: 7, lastMouse: -10 };
+const cam = { yaw: Math.PI, pitch: 0.24, dist: 5, lastMouse: -10 };
 let mode = 'foot', riding = null, started = false, clock = 0;
 
 // spawn on the campus internal road if we can find it
@@ -392,7 +393,9 @@ if (birds) scene.add(birds.mesh);
 function teleport(x, z) {
   if (mode === 'drive') exitAuto();
   [player.x, player.z] = freeSpot(x, z, 1.2);
-  player.y = 0; player.vy = 0;
+  player.y = 0; player.vy = 0; player.speed = 0;
+  loco.reset();
+  camFocus.init = false;   // snap the camera instead of sweeping across the map
 }
 function nearestAuto() { return traffic.nearestEnterable(player.x, player.z, 4.2); }
 function enterAuto(a) {
@@ -407,6 +410,7 @@ function exitAuto() {
   for (const s of [1.7, -1.7]) { const x = a.x + side[0] * s, z = a.z + side[1] * s; if (!blocked(x, z, 0.45)) { spot = [x, z]; break; } }
   [player.x, player.z] = spot || freeSpot(a.x, a.z, 0.6);
   player.heading = a.heading; a.speed = 0;
+  player.speed = 0; player.y = 0; player.vy = 0; loco.reset();
   mode = 'foot'; riding = null; person.visible = true; $('speed').style.display = 'none';
   audio.exitAuto();
   a.maxSpeed = 12;
@@ -415,6 +419,8 @@ function exitAuto() {
 
 // ---------------------------------------------------------------- input
 addEventListener('keydown', (e) => {
+  // Alt is the walk modifier: stop the browser from moving focus to its menu bar
+  if (e.code === 'AltLeft' || e.code === 'AltRight') e.preventDefault();
   if (e.repeat) return;
   if (placesEl.style.display === 'flex') {
     // the places panel owns the keyboard while open: typing filters, arrows move, Esc closes
@@ -431,7 +437,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyM') { audio.toggleMute(); syncVolume(); }
   if (e.code === 'Space') e.preventDefault();
 });
-addEventListener('keyup', (e) => keys.delete(e.code));
+addEventListener('keyup', (e) => { keys.delete(e.code); if (e.code === 'AltLeft' || e.code === 'AltRight') e.preventDefault(); });
 addEventListener('blur', () => keys.clear());
 let dragging = false;
 // pointer lock is optional: if the browser refuses it, click-and-drag still turns the camera
@@ -495,31 +501,10 @@ const lerpAngle = (a, b, t) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) 
 function updateFoot(dt) {
   const f = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
   const s = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
-  const run = keys.has('ShiftLeft') || keys.has('ShiftRight');
-  let vx = 0, vz = 0;
-  if (f || s) {
-    const fx = -Math.sin(cam.yaw), fz = -Math.cos(cam.yaw);
-    const rx = Math.cos(cam.yaw), rz = -Math.sin(cam.yaw);
-    vx = fx * f + rx * s; vz = fz * f + rz * s;
-    const l = Math.hypot(vx, vz); vx /= l; vz /= l;
-    player.heading = lerpAngle(player.heading, Math.atan2(vx, vz), Math.min(1, dt * 12));
-  }
-  const target = (f || s) ? (run ? RUN_SPEED : WALK_SPEED) : 0;
-  player.speed += (target - player.speed) * Math.min(1, dt * 10);
-  const step = player.speed * dt;
-  const nx = player.x + vx * step, nz = player.z + vz * step;
-  const R = 0.42;
-  if (!blocked(nx, nz, R)) { player.x = nx; player.z = nz; }
-  else if (!blocked(nx, player.z, R)) player.x = nx;
-  else if (!blocked(player.x, nz, R)) player.z = nz;
-  else player.speed = 0;
-  if (keys.has('Space') && player.y === 0) player.vy = 6.2;
-  const wasAirborne = player.y > 0;
-  player.vy -= 18 * dt;
-  player.y = Math.max(0, player.y + player.vy * dt);
-  if (player.y === 0) player.vy = 0;
-  if (wasAirborne && player.y === 0) audio.land();
-
+  // jog by default, Shift sprints, Alt walks
+  const gait = keys.has('ShiftLeft') || keys.has('ShiftRight') ? 'sprint'
+    : keys.has('AltLeft') || keys.has('AltRight') ? 'walk' : 'jog';
+  loco.update(dt, player, { fwd: f, side: s, gait, jump: keys.has('Space'), camYaw: cam.yaw });
   person.position.set(player.x, GROUND + player.y, player.z);
   person.rotation.y = player.heading;
 }
@@ -535,18 +520,55 @@ function updateDrive(dt) {
   $('kmh').textContent = Math.round(Math.abs(a.speed) * 3.6);
 }
 
-function updateCamera() {
-  const h = mode === 'drive' ? 1.9 : 1.55 + player.y;
-  const dist = mode === 'drive' ? Math.max(cam.dist, 8) : cam.dist;
-  head.set(player.x, GROUND + h, player.z);
+// Chase camera: over-the-right-shoulder framing, a focus point that trails the player (weight
+// when sprinting, jumps softened), a dip on landing, FOV widening and a slight bob at a sprint,
+// and a gentle swing back behind the player when running without touching the mouse.
+const camFocus = { x: 0, y: 0, z: 0, init: false };
+const camRight = new THREE.Vector3(), camPivot = new THREE.Vector3(), camWant = new THREE.Vector3();
+const BASE_FOV = camera.fov;
+function updateCamera(dt) {
+  const drive = mode === 'drive';
+  const sprintT = drive ? 0 : Math.max(0, Math.min(1, (player.speed - GAIT.jog) / (GAIT.sprint - GAIT.jog)));
+  if (!camFocus.init) { camFocus.x = player.x; camFocus.y = player.y; camFocus.z = player.z; camFocus.init = true; }
+  const kxz = Math.min(1, dt * (drive ? 18 : 11)), ky = Math.min(1, dt * 6);
+  camFocus.x += (player.x - camFocus.x) * kxz;
+  camFocus.z += (player.z - camFocus.z) * kxz;
+  camFocus.y += ((drive ? 0 : player.y) - camFocus.y) * ky;
+  camDip.v += (-81 * camDip.x - 18 * camDip.v) * dt;   // critically damped, w = 9
+  camDip.x += camDip.v * dt;
+
+  if (started && !drive && clock - cam.lastMouse > 2.5 && player.speed > 1.2) {
+    // only while running away from / across the view, never toward it (that would spin)
+    const behind = player.heading + Math.PI;
+    if (Math.abs(Math.atan2(Math.sin(behind - cam.yaw), Math.cos(behind - cam.yaw))) < 1.2)
+      cam.yaw = lerpAngle(cam.yaw, behind, Math.min(1, dt * 1.1 * player.speed / GAIT.sprint));
+  }
+
+  const bob = Math.sin(loco.phase * Math.PI * 4) * 0.035 * sprintT;
+  const h = drive ? 1.9 : 1.55;
+  const dist = drive ? Math.max(cam.dist, 8) : cam.dist;
+  head.set(camFocus.x, GROUND + h + camFocus.y + camDip.x + bob, camFocus.z);
   tmp.set(Math.sin(cam.yaw) * Math.cos(cam.pitch), Math.sin(cam.pitch), Math.cos(cam.yaw) * Math.cos(cam.pitch));
-  let d = dist;
-  ray.set(head, tmp); ray.far = dist + 0.6;
+  camRight.set(Math.cos(cam.yaw), 0, -Math.sin(cam.yaw));
+  const side = drive ? 0 : 0.42 * Math.min(1.4, Math.max(0.6, dist / 5));
+  camPivot.copy(head).addScaledVector(camRight, side);
+  camWant.copy(camPivot).addScaledVector(tmp, dist);
+  // keep the camera out of walls: cast from the head (not the shoulder point) to where it wants to be
+  camWant.sub(head);
+  const len = camWant.length();
+  camWant.divideScalar(len);
+  ray.set(head, camWant); ray.far = len + 0.6;
   const hit = ray.intersectObjects(wallMeshes, false)[0];
-  if (hit) d = Math.max(0.9, hit.distance - 0.5);
-  camera.position.copy(head).addScaledVector(tmp, d);
+  const d = hit ? Math.max(0.9, hit.distance - 0.5) : len;
+  camera.position.copy(head).addScaledVector(camWant, d);
   if (camera.position.y < GROUND + 0.4) camera.position.y = GROUND + 0.4;
-  camera.lookAt(head);
+  camera.lookAt(camPivot);
+
+  const fov = BASE_FOV + 7 * sprintT;
+  if (Math.abs(camera.fov - fov) > 0.01) {
+    camera.fov += (fov - camera.fov) * Math.min(1, dt * 4);
+    camera.updateProjectionMatrix();
+  }
   sun.target.position.set(Math.round(player.x / 4) * 4, 0, Math.round(player.z / 4) * 4);
   sun.position.copy(sun.target.position).addScaledVector(sunDir, 300);
 }
@@ -585,8 +607,9 @@ function frame(now) {
   last = now; clock += dt;
   if (started && placesEl.style.display !== 'flex') (mode === 'foot' ? updateFoot : updateDrive)(dt);
   else if (!started) { if (!REDUCED_MOTION) cam.yaw += dt * 0.12; person.position.set(player.x, GROUND, player.z); }
-  if (person.visible) animate(started && mode === 'foot' ? player.speed : 0, dt);
-  updateCamera();
+  // on foot, loco.update() already animated; otherwise (start screen, menu open) idle in place
+  if (person.visible && !(started && mode === 'foot' && placesEl.style.display !== 'flex')) loco.animate(dt, player, cam.yaw);
+  updateCamera(dt);
   veg.update(dt, camera.position, sun, hemi);
   camera.getWorldDirection(camFwd);
   const who = { x: player.x, z: player.z, onFoot: mode === 'foot', view: { x: camFwd.x, z: camFwd.z }, near: peds ? peds.near : null };
@@ -604,7 +627,7 @@ function frame(now) {
   updateHud(dt);
   if (started) audio.update(dt, {
     x: player.x, z: player.z, mode, speed: player.speed, grounded: player.y === 0,
-    phase: stepPhase(), autoSpeed: riding ? riding.speed : 0,
+    phase: loco.phase, autoSpeed: riding ? riding.speed : 0,
   });
   if (post) post.render(dt);
   else renderer.render(scene, camera);
@@ -651,12 +674,6 @@ onSkyChange();
 // ---------------------------------------------------------------- audio
 // created now, but the AudioContext only exists after the first click (autoplay policy)
 const audio = createAudio({ camera, scene: S, baseUrl: new URL('audio/', document.baseURI).href, tier: TIER });
-/** 0..1 position in the dominant walk/run cycle, for footsteps (two steps per cycle). */
-function stepPhase() {
-  const a = anim.Run.getEffectiveWeight() > anim.Walk.getEffectiveWeight() ? anim.Run : anim.Walk;
-  const d = a.getClip().duration;
-  return d ? (a.time % d) / d : 0;
-}
 const volRange = $('volRange'), muteBtn = $('muteBtn');
 function syncVolume() {
   volRange.value = audio.muted ? 0 : audio.volume;
@@ -701,5 +718,5 @@ function capture(view) {
   person.visible = mode === 'foot';
   return url;
 }
-window.__tour = { traffic, peds, shops, crowd, birds, life: LIFE, labels, startup: startupTimes, audio, veg, body, player, cam, autos, places, teleport, blocked, keys, renderer, scene, camera, capture, post, tod, shared: gbShared, tier: POST ? TIER : 'off', get mode() { return mode; } };
+window.__tour = { traffic, peds, shops, crowd, birds, life: LIFE, labels, startup: startupTimes, audio, veg, body, player, cam, loco, autos, places, teleport, blocked, keys, renderer, scene, camera, capture, post, tod, shared: gbShared, tier: POST ? TIER : 'off', get mode() { return mode; } };
 requestAnimationFrame(frame);

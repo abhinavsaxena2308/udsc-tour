@@ -16,7 +16,7 @@ npm run preview      # serve dist/
 npm run serve        # no-build server: node server.js -> http://localhost:5180
 ```
 
-Controls: `W A S D` move, `Shift` run, `Space` jump, mouse to look, `F` enter/exit auto,
+Controls: `W A S D` move (jog by default), `Shift` sprint, hold `Alt` to walk, `Space` jump, mouse to look, `F` enter/exit auto,
 `T` places menu, `L` time of day, `H` horn (in the auto), `M` mute.
 
 URL options: `?q=low|mid|high` post-processing tier, `?post=0` disable post-processing.
