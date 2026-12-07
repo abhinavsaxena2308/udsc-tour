@@ -68,7 +68,8 @@ outside it, and the player cannot walk past that line.
 - Footstep and UI sounds from Kenney's [Impact Sounds](https://kenney.nl/assets/impact-sounds) and
   [Interface Sounds](https://kenney.nl/assets/interface-sounds), CC0 (`npm run audio` rebuilds them).
   Ambiences, the auto-rickshaw engine, the horn and the music are synthesised in `web/audio/`.
-- Tree and bush models from Kenney's [Nature Kit](https://kenney.nl/assets/nature-kit), CC0.
+- Bush models from Kenney's [Nature Kit](https://kenney.nl/assets/nature-kit), CC0. Trees (kikar, neem, ashoka,
+  peepal, gulmohar) are generated in code: `web/world/kikar.js`, `web/world/streetTrees.js`.
   To rebuild `web/assets/trees.glb`, extract the kit to `data/kenney_src/extracted/` and run `npm run trees`.
 - Character animations from [Mixamo](https://www.mixamo.com) (Adobe): Breathing Idle, Standard Walk,
   Standard Run, Fast Run, Run To Stop, Jumping Up, Jump, Falling Idle, Falling To Landing; the

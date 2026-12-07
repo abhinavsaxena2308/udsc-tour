@@ -1,12 +1,16 @@
-// Vegetation: ~10k real tree positions (scene.json, from the canopy-height map) drawn with
-// Kenney's CC0 Nature Kit models, all in ONE BatchedMesh (one draw call, per-tree culling).
+// Vegetation: the real tree positions (scene.json, from the canopy-height map) drawn with
+// models generated at startup (kikar.js for the Ridge woodland, streetTrees.js for neem,
+// ashoka, peepal and gulmohar), plus Kenney's CC0 bushes, all in ONE BatchedMesh (one draw
+// call, per-tree culling).
 //
-// trees.glb (tools/trees_pack.mjs) holds one unit-height mesh per model with COLOR_0:
-// rgb = base colour, a = 1 on foliage / 0 on bark. Only foliage takes the per-tree tint.
+// Every model is unit height with COLOR_0: rgb = base colour / shade, a = 1 on foliage / 0
+// on bark. Only foliage takes the per-tree tint. trees.glb (tools/trees_pack.mjs) now only
+// supplies the bushes.
 import * as THREE from 'three';
 import { patchMaterial, CATEGORY, shared as gbShared } from '../render/gbuffer.js';
 import { renderAtlas, createBillboards, LOD_GLSL } from './billboards.js';
 import { kikarGeometry, KIKAR_WIDEN } from './kikar.js';
+import { streetTreeGeometries, STREET } from './streetTrees.js';
 
 // trees beyond LOD_FAR become billboards (cross-faded over LOD_BAND); bushes simply stop
 // drawing beyond BUSH_FAR
@@ -17,10 +21,11 @@ export const LOD_FAR = 160, LOD_BAND = 20, BUSH_FAR = 120;
 // Kind 3 is kikar (kikar.js markKikar), whose scale is already the height in metres.
 const OLD_TOP = [7.2, 9.4, 7.4, 1];
 
-const BROAD = ['tree_default', 'tree_oak', 'tree_detailed', 'tree_fat', 'tree_thin'];
-const BIG = ['tree_plateau', 'tree_oak', 'tree_detailed', 'tree_thin'];
-const COLUMN = ['tree_tall', 'tree_simple'];
-const PALMS = ['tree_palmTall', 'tree_palmBend'];
+// planted avenue trees (streetTrees.js) in place of the Kenney low-poly models
+const BROAD = STREET.neem;
+const BIG = STREET.peepal;
+const COLUMN = STREET.ashoka;
+const UMBRELLA = STREET.gulmohar;
 const BUSHES = ['plant_bush', 'plant_bushLarge', 'plant_bushDetailed'];
 const KIKAR = ['tree_kikar0', 'tree_kikar1', 'tree_kikar2', 'tree_kikar3'];   // generated, kikar.js
 
@@ -37,10 +42,10 @@ export function pickTree(t) {
   const h = hash(x, y);
   let name;
   if (kind === 3) name = pick(KIKAR, h);                        // Ridge woodland
-  else if (kind === 1) name = pick(COLUMN, h);                       // narrow, ashoka-like
-  else if (height >= 13) name = pick(BIG, h);                   // the big old canopies
-  else if (height < 11 && hash(x, y, 3) < 0.06) name = pick(PALMS, h);
-  else name = pick(BROAD, h);
+  else if (kind === 1) name = pick(COLUMN, h);                  // ashoka rows
+  else if (height >= 13) name = pick(BIG, h);                   // the big old peepal / banyan
+  else if (hash(x, y, 3) < 0.18) name = pick(UMBRELLA, h);      // gulmohar here and there
+  else name = pick(BROAD, h);                                   // neem, the common avenue tree
   return { name, height };
 }
 
@@ -54,7 +59,9 @@ export function pickTree(t) {
  */
 export function buildVegetation({ gltf, trees, bushes, gbuffer, renderer }) {
   const geoms = {};
-  gltf.scene.traverse((o) => { if (o.isMesh) geoms[o.name] = o.geometry; });
+  // trees.glb now only supplies the bushes; every tree model is generated
+  gltf.scene.traverse((o) => { if (o.isMesh && !o.name.startsWith('tree_')) geoms[o.name] = o.geometry; });
+  Object.assign(geoms, streetTreeGeometries());
   KIKAR.forEach((n, i) => { geoms[n] = kikarGeometry(i + 1); });
 
   // one set of uniforms for every vegetation shader: a single update per frame drives the
@@ -136,8 +143,15 @@ export function buildVegetation({ gltf, trees, bushes, gbuffer, renderer }) {
       // broad, open crown; light olive leaves, a touch grey in the dry season
       const kw = KIKAR_WIDEN[0] + (KIKAR_WIDEN[1] - KIKAR_WIDEN[0]) * hash(t[0], t[1], 5);
       place(name, t[0], t[1], height, kw, 0.2 + 0.05 * h, 0.4 + 0.12 * h, 0.33 + 0.05 * h);
-    } else if (PALMS.includes(name)) place(name, t[0], t[1], height, widen, 0.2 + 0.03 * h, 0.5, 0.3);
-    else place(name, t[0], t[1], height, widen, 0.24 + 0.08 * h, 0.48 + 0.15 * h, height >= 13 ? 0.2 : 0.24 + 0.04 * h);
+    } else if (COLUMN.includes(name)) {
+      place(name, t[0], t[1], height, 0.9 + 0.2 * h, 0.3 + 0.03 * h, 0.5, 0.17 + 0.03 * h);         // ashoka: deep glossy green
+    } else if (BIG.includes(name)) {
+      place(name, t[0], t[1], height, 1.05 + 0.25 * h, 0.26 + 0.04 * h, 0.42, 0.22 + 0.04 * h);     // peepal
+    } else if (UMBRELLA.includes(name)) {
+      place(name, t[0], t[1], height, 1.1 + 0.25 * h, 0.22 + 0.04 * h, 0.5, 0.3 + 0.04 * h);        // gulmohar: light, feathery
+    } else {
+      place(name, t[0], t[1], height, widen, 0.26 + 0.05 * h, 0.45 + 0.12 * h, 0.21 + 0.05 * h);    // neem
+    }
   }
   for (const b of bushes) {
     const h = hash(b[0], b[1], 13);
