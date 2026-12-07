@@ -10,7 +10,7 @@
 // Signs are drawn on canvases; the DU emblem is not reproduced (a plain ring stands in).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { stoneTexture } from './campusStyle.js';
+import { stoneTextures } from './campusStyle.js';
 
 // ---------------------------------------------------------------- survey data
 export const SURVEY = {
@@ -315,9 +315,9 @@ function handPump(M) {
 function duStone(M, renderer, patch) {
   // grey rubble wall on a low plinth, a cream stone plaque with the name, a planter in front
   const g = new THREE.Group();
-  const stoneTex = stoneTexture(renderer);
-  stoneTex.repeat.set(2.2, 1.2);
-  const stone = new THREE.MeshStandardMaterial({ map: stoneTex, roughness: 0.95 });
+  const st = stoneTextures(renderer);
+  st.map.repeat.set(2.2, 1.2); st.normalMap.repeat.set(2.2, 1.2);
+  const stone = new THREE.MeshStandardMaterial({ map: st.map, normalMap: st.normalMap, roughness: 0.95 });
   patch?.(stone);
   g.add(new THREE.Mesh(box(4.6, 0.35, 1.3, 0, 0), M.concrete));
   g.add(new THREE.Mesh(box(4.0, 2.2, 0.7, 0, 0.35), stone));

@@ -35,6 +35,8 @@ use.
   (`web/world/campusStyle.js`). Rubble stone sits inside a concrete pier-and-slab frame, with
   windows under a sunshade and above a sill. The windows sit where the night glow expects them.
   Parapets and roofs are concrete grey, and so is the minimap.
+  A normal map drawn from the same stones (a height pass of the same random layout) gives the
+  walls relief: stones stand proud of the mortar, windows sit back, and sunshades and sills project.
 - **Geetanjali Hostel (Women's)**: rubble-stone walls. A red band with white "GEETANJALI
   HOSTEL" lettering and a canopy goes over the road-facing wall, as at the real entrance.
 - **Department of Biochemistry**: the "BIMAL K. BACHHAWAT BLOCK" board (black on white) and a
