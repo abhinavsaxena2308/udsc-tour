@@ -19,6 +19,7 @@ import { createPedestrians } from './world/pedestrians.js';
 import { createShopCrowds } from './world/crowds.js';
 import { createBirds } from './world/birds.js';
 import { edgeTrees, createBoundaryWall } from './world/boundary.js';
+import { applySurveyNames, createLandmarks } from './world/landmarks.js';
 import { createLocomotion, GAIT } from './player/locomotion.js';
 
 // World axes: x = east, y = up, z = south (scene.json "y" north -> z = -y)
@@ -152,6 +153,11 @@ if (S.zone) {
   scene.add(wall);
   wallMeshes.push(wall);   // the chase camera stops at it like at a building
 }
+// what the Street View survey found (web/world/landmarks.js, docs/survey/REPORT.md): campus
+// names, gates, the Delhi University sign, the police booth, the metro-end bus stop and stalls
+applySurveyNames(S);
+const landmarks = createLandmarks({ S, renderer, patch: POST ? (m) => patchMaterial(m, CATEGORY.building, { constantId: 9 }) : null });
+scene.add(landmarks.group);
 const veg = buildVegetation({ gltf: treesGltf, trees: S.trees, bushes: S.bushes, gbuffer: POST, renderer });
 scene.add(veg.mesh, veg.billboards);
 performance.mark('tour:vegetation');
@@ -195,6 +201,13 @@ for (const b of S.buildings) {
       if (!grid.has(k)) grid.set(k, { polys: [], trunks: [] });
       grid.get(k).polys.push(poly);
     }
+}
+// gate pillars, booths, the sign and stalls block like trunks (radius ~0.3 m + the post's own)
+for (const [px, py, pr] of landmarks.posts) {
+  const k = ck(Math.floor(px / CELL), Math.floor(-py / CELL));
+  if (!grid.has(k)) grid.set(k, { polys: [], trunks: [] });
+  for (let a = 0; a < pr; a += 0.6) for (let t = 0; t < 6.283; t += 6.283 / Math.max(1, Math.ceil(a * 6)))
+    grid.get(k).trunks.push([px + Math.cos(t) * a, -py + Math.sin(t) * a]);
 }
 for (const t of S.trees) {
   const k = ck(Math.floor(t[0] / CELL), Math.floor(-t[1] / CELL));
