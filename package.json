@@ -10,7 +10,8 @@
     "compress": "node tools/compress.mjs",
     "trees": "node tools/trees_pack.mjs",
     "audio": "node tools/audio.mjs",
-    "mixamo": "node tools/mixamo.mjs"
+    "mixamo": "node tools/mixamo.mjs",
+    "zone": "node tools/zone.mjs"
   },
   "keywords": [],
   "author": "",

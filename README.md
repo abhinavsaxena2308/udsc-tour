@@ -29,6 +29,7 @@ python tools/trees.py                     # canopy data -> data/trees.json (need
 python tools/convert.py                   # again, to place the real trees
 blender -b -P tools/build_map.py          # -> web/assets/campus.glb, veg.glb (Draco)
 npm run compress                          # textures -> KTX2, character assets
+npm run zone                              # cut scene.json + campus.glb to data/zone.json
 python tools/luts.py                      # colour-grading LUTs
 ```
 
@@ -44,6 +45,11 @@ npm run compress                          # -> web/assets/char/anims.glb
 ```
 
 Without `mixamo.glb`, the build falls back to the three.js Soldier clips.
+
+The tour covers only the area in `data/zone.json`: the campus outline drawn on Google Maps
+(South Campus up to Durgabai Deshmukh South Campus metro), registered to the OSM roads.
+`npm run zone` keeps buildings, trees and places inside it, cuts roads and ground areas 12 m
+outside it, and the player cannot walk past that line.
 
 ## Layout
 
